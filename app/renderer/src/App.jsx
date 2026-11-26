@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CELL_TEXT, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
-  policyCaption, problems, syncCaption, updateSummary,
+  policyCaption, problems, sortRows, syncCaption, updateSummary,
 } from './model.js';
 import Resolver from './Resolver.jsx';
 import mark from '../../../assets/brand/skillarium-icon.svg';
@@ -402,6 +402,16 @@ export default function App() {
   const [update, setUpdate] = useState(null);
   const [settings, setSettings] = useState(false);
   const [filter, setFilter] = useState('');
+  const [sort, setSort] = useState({ column: 'skill', direction: 'ascending' });
+  const changeSort = (column) => setSort((current) => ({
+    column, direction: current.column === column && current.direction === 'ascending' ? 'descending' : 'ascending',
+  }));
+  const sortHeader = (column, label, subtitle) => (
+    <button type="button" className="sort-header" onClick={() => changeSort(column)}>
+      {label} <span className="sort-arrow" aria-hidden="true">{sort.column === column ? (sort.direction === 'ascending' ? '↑' : '↓') : '↕'}</span>
+      {subtitle && <span className="sub">{subtitle}</span>}
+    </button>
+  );
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(null);
   // Stable, so update events re-rendering the open window do not move the focus.
@@ -554,7 +564,7 @@ export default function App() {
   const matrix = status ? buildMatrix(status) : null;
   // A filter on a library that is gone (disconnected) or no longer selectable shows everything.
   const activeFilter = libraries.length > 1 && libraries.some((item) => item.name === filter) ? filter : '';
-  const shown = matrix ? filterRows(matrix.rows, activeFilter) : [];
+  const shown = matrix ? sortRows(filterRows(matrix.rows, activeFilter), sort, matrix.projects) : [];
   const issues = status ? problems(status) : [];
   const removingProject = removing && status?.projects.find((project) => project.path === removing);
   const multiple = libraries.length > 1;
@@ -629,13 +639,14 @@ export default function App() {
             <table className="matrix">
               <thead>
                 <tr>
-                  <th scope="col" className="skill-col">Скилл</th>
-                  <th scope="col" className="library-col">Библиотека</th>
-                  <th scope="col" className="global-col">Глобально<span className="sub">в папках пользователя</span></th>
-                  <th scope="col" className="global-col">Обновлять автоматически<span className="sub">внешние скиллы</span></th>
+                  <th scope="col" className="skill-col" aria-sort={sort.column === 'skill' ? sort.direction : undefined}>{sortHeader('skill', 'Скилл')}</th>
+                  <th scope="col" className="library-col" aria-sort={sort.column === 'library' ? sort.direction : undefined}>{sortHeader('library', 'Библиотека')}</th>
+                  <th scope="col" className="global-col" aria-sort={sort.column === 'global' ? sort.direction : undefined}>{sortHeader('global', 'Глобально', 'в папках пользователя')}</th>
+                  <th scope="col" className="global-col" aria-sort={sort.column === 'update' ? sort.direction : undefined}>{sortHeader('update', 'Обновлять автоматически', 'внешние скиллы')}</th>
                   {matrix.projects.map((project) => (
-                    <th scope="col" key={project.path} className={`project-col${project.available ? '' : ' offline'}`}>
-                      <span className="project-name" title={project.path}>{basename(project.path)}</span>
+                    <th scope="col" key={project.path} className={`project-col${project.available ? '' : ' offline'}`}
+                      aria-sort={sort.column === `project:${project.path}` ? sort.direction : undefined}>
+                      {sortHeader(`project:${project.path}`, <span className="project-name" title={project.path}>{basename(project.path)}</span>)}
                       <span className="sub" title={project.path}>{parent(project.path)}</span>
                       {!project.available && <span className="tag">папка недоступна</span>}
                       {project.error && <span className="tag warn">список не читается</span>}
