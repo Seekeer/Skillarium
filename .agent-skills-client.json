@@ -1,7 +1,7 @@
 {
   "files": {
     ".gitattributes": "33a26aeab410c1c325f572e28eb94da61d399d412ad4cfec2e8b101f767d6f4b",
-    "README.md": "867dd0cbb948fc3140334b18edeaa10ff51c451a5320021c5cede1ddd4e96450",
+    "README.md": "53e8ab47f552dd337a5209d175d32b534e723f475519f42fa97362cdf3b672b5",
     "install.ps1": "aa75cf3412268f0a9285902fdee9e1d8dcd31035392c613a512e847e9bc48ec8",
     "install.sh": "60a24d3fb92ec8488c978bb99b24b4d71ffe0d3d833d040cbb41cb98c3d0d4cd",
     "projects.ps1": "9116d5f499f348c1b44327b9ec1fa04c535a6face5c343b8869b9cbf1f06166a",
