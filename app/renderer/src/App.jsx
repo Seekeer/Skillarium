@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CELL_TEXT, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
+  CELL_TEXT, INVOCATION, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
   policyCaption, problems, syncCaption, updateSummary,
 } from './model.js';
 import Resolver from './Resolver.jsx';
@@ -631,6 +631,7 @@ export default function App() {
                 <tr>
                   <th scope="col" className="skill-col">Скилл</th>
                   <th scope="col" className="library-col">Библиотека</th>
+                  <th scope="col" className="invocation-col">Запуск<span className="sub">агентом или /имя</span></th>
                   <th scope="col" className="global-col">Глобально<span className="sub">в папках пользователя</span></th>
                   <th scope="col" className="global-col">Обновлять автоматически<span className="sub">внешние скиллы</span></th>
                   {matrix.projects.map((project) => (
@@ -653,6 +654,13 @@ export default function App() {
                       {row.missing && <span className="tag warn">{row.missing}</span>}
                     </th>
                     <td className="library-col">{row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0])}</td>
+                    <td className="invocation-col">
+                      {INVOCATION[row.invocation] && (
+                        <span className="tag invocation" data-invocation={row.invocation} title={INVOCATION[row.invocation].hint}>
+                          {INVOCATION[row.invocation].text}
+                        </span>
+                      )}
+                    </td>
                     <td className="global-col">
                       {row.global && row.active ? <GlobalSwitch row={row} busy={Boolean(busy)} onToggle={() => toggleGlobal(row)} /> : null}
                       <CopyChoice row={row} busy={Boolean(busy)} onPrefer={prefer} />
