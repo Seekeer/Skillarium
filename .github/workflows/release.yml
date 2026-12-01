@@ -9,22 +9,57 @@ name: Release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag (for example v0.2.0)'
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      sha: ${{ steps.release.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Resolve and validate the release tag
+        id: release
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo 'Expected a version tag such as v0.2.0'; exit 1; }
+          sha=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+          git checkout --detach "$sha"
+          python3 -c 'import json, os; v = json.load(open("app/package.json"))["version"]; assert os.environ["RELEASE_TAG"] == "v" + v, "Tag must match app/package.json version"'
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   tests:
+    needs: resolve
     uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ needs.resolve.outputs.sha }}
 
   app:
-    needs: tests
+    needs: [resolve, tests]
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -35,7 +70,7 @@ jobs:
           cache-dependency-path: app/package-lock.json
       - name: Bundle the engine of this release into the app
         shell: bash
-        run: python release/build_engine.py --version "${GITHUB_REF_NAME#v}" --stage app/build/engine
+        run: python release/build_engine.py --version "${RELEASE_TAG#v}" --stage app/build/engine
       - name: Build the installer
         working-directory: app
         run: |
@@ -53,10 +88,14 @@ jobs:
             app/dist-app/*.blockmap
 
   publish:
-    needs: app
+    needs: [resolve, app]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -64,13 +103,14 @@ jobs:
           merge-multiple: true
       - name: Engine archives, bootstrap scripts and latest.json
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           python3 release/build_engine.py --version "$version" --out dist \
             --app "dist/Skillarium-Setup-$version.exe" --app "dist/Skillarium-$version.AppImage"
       - name: Publish the release
         uses: softprops/action-gh-release@v3
         with:
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          tag_name: ${{ needs.resolve.outputs.tag }}
+          prerelease: ${{ contains(needs.resolve.outputs.tag, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |
