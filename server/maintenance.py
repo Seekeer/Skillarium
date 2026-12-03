@@ -415,7 +415,7 @@ def server_change(ctx, tree, label, title):
 
 
 def register(repo, name, source, policy):
-    ctx = Context(repo, need_server=True)
+    ctx = Context(repo, need_server=False)
     registry = ctx.registry()
     if name in registry['skills'] or trees.subtree(ctx.repo, ctx.main, 'skills/' + name):
         raise ValueError('Skill already registered; edit its entry explicitly')

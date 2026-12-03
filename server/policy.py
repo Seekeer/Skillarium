@@ -2,7 +2,8 @@
 """Acceptance rule for pull requests into the protected main branch.
 
 Skill content may change from any connected machine after technical checks, and
-so may the update policy (auto_update) of an existing external skill. Pins,
+so may initial external registration with identical shared/upstream trees and
+the update policy (auto_update) of an existing external skill. Existing pins,
 upstream bases and other server state may only reach main in
 the form produced by a commit authored by the server assigned in the
 *current* main branch; changes of the assignment itself are a separate
@@ -73,6 +74,33 @@ def policy_only(unit, before, after):
     rest = lambda entry: json.dumps({key: value for key, value in entry.items() if key != 'auto_update'},
                                     sort_keys=True)
     return rest(old) == rest(new) and old['auto_update'] != new['auto_update']
+
+
+def initial_registrations(repo, base, head):
+    """New external skills may be registered by any machine with identical bases.
+
+    Existing folders and entries never qualify, including unregistered local skills.
+    Normal registry and skill validation still runs in evaluate().
+    """
+    try:
+        before, after = registry_units(repo, base), registry_units(repo, head)
+    except (ValueError, AttributeError, TypeError):
+        return set()
+    allowed = set()
+    for unit, value in after.items():
+        if unit[0] != 'skill-entry' or unit in before:
+            continue
+        name = unit[1]
+        entry = json.loads(value)
+        if not isinstance(entry, dict) or not isinstance(entry.get('source'), dict) or entry['source'].get('kind') not in ('git', 'url'):
+            continue
+        shared, upstream = 'skills/' + name, 'upstream/' + name
+        if tree_id(repo, base, shared) is not None or tree_id(repo, base, upstream) is not None:
+            continue
+        tree = tree_id(repo, head, shared)
+        if tree is not None and tree == tree_id(repo, head, upstream):
+            allowed.update((unit, ('upstream', name)))
+    return allowed
 
 
 def unit_value(repo, revision, unit, cache):
@@ -250,6 +278,7 @@ def evaluate(repo, base, head):
             units.add(('removal', name))
         else:
             errors += check_skill(repo, head, name)
+    units -= initial_registrations(repo, base, head)
     if units:
         if not server:
             errors.append('No server is assigned in main; control changes are rejected')
