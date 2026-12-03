@@ -65,6 +65,18 @@ test('a project cell belongs to the copy its entry names', async () => {
   assert.strictEqual(cellOf(project, byKey['personal|offline']).state, 'library-unavailable');
 });
 
+test('a row carries the invocation of its copy; skills outside the libraries have none', async () => {
+  const { buildMatrix, INVOCATION } = await load();
+  const value = status();
+  value.skills[0].invocation = 'manual';
+  value.skills[1].invocation = 'auto';
+  const byKey = Object.fromEntries(buildMatrix(value).rows.map((row) => [row.key, row.invocation]));
+  assert.deepStrictEqual(byKey, {
+    '|gone/repo:lost': null, 'personal|offline': null, 'personal|own': 'auto', 'team|shared': null, 'personal|shared': 'manual',
+  });
+  assert.deepStrictEqual(Object.keys(INVOCATION).sort(), ['auto', 'manual', 'model']);
+});
+
 test('older engines without libraries keep one row per skill', async () => {
   const { buildMatrix, cellOf } = await load();
   const matrix = buildMatrix({

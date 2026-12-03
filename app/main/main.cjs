@@ -7,6 +7,7 @@ const { repositoryRoot, useEngine, enginePath, runProjects, connect } = require(
 const { configFile, readConfig, configuredLibraries, isLibrary, locate } = require('./libraries.cjs');
 const { deployBundledEngine, channel, versionOf } = require('./engine.cjs');
 const { startUpdates, updateState, checkNow, installNow } = require('./updates.cjs');
+const { withInvocation } = require('./invocation.cjs');
 
 const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // A project entry: "name", or "owner/repo:name" for the copy of one library.
@@ -137,7 +138,11 @@ ipcMain.handle('about', () => ({
 ipcMain.handle('update-state', () => updateState());
 ipcMain.handle('check-update', () => checkNow());
 ipcMain.handle('install-update', () => installNow());
-ipcMain.handle('status', () => run('status'));
+// The engine reports the skills; how an agent may start each one comes from its SKILL.md.
+ipcMain.handle('status', async () => {
+  const result = await run('status');
+  return { ...result, json: withInvocation(result.json) };
+});
 ipcMain.handle('register', async () => {
   const picked = await dialog.showOpenDialog(window, { title: 'Папка проекта', properties: ['openDirectory'] });
   if (picked.canceled || !picked.filePaths.length) return null;
