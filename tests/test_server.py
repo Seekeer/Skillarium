@@ -16,6 +16,20 @@ class ServerTests(unittest.TestCase):
         self.lib = Library(self)
         self.lib.register()
 
+    def test_any_machine_registers_external_skill_through_policy_checked_pr(self):
+        lib = self.lib
+        lib.write_skill('another-skill', 'external')
+        lib.commit(lib.upstream, 'Another skill')
+        laptop = lib.clone('registration-laptop', 'laptop')
+        output = lib.manage('register', 'another-skill', '--git-url', lib.upstream.as_uri(),
+                            '--path', 'skills/another-skill', '--policy', 'auto', repo=laptop)
+        self.assertIn('Registered: another-skill', output)
+        self.assertTrue(lib.registry()['skills']['another-skill']['auto_update'])
+        self.assertEqual(lib.main('skills/another-skill'), lib.main('upstream/another-skill'))
+        self.assertEqual(json.loads(lib.show('agent-skills.json'))['server']['machine'], 'i3')
+        self.assertIn('not the assigned server',
+                      lib.manage('maintain', '--apply-auto', repo=laptop, expected=1))
+
     def update_upstream(self, text, name='first-skill', extra=None):
         lib = self.lib
         lib.write_skill(name, text)

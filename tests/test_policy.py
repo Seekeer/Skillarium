@@ -3,12 +3,34 @@ import json
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 from fixture import Library, ROOT
 
 sys.path.insert(0, str(ROOT / 'server'))
 import hosting  # noqa: E402
 import policy  # noqa: E402
+
+
+class InitialRegistrationTests(unittest.TestCase):
+    def test_only_new_external_entries_with_identical_new_trees_qualify(self):
+        entry = json.dumps(dict(source=dict(kind='git')))
+        unit = ('skill-entry', 'new-skill')
+        def accepted(before=None, old_shared=None, old_upstream=None, shared='tree', upstream='tree'):
+            states = {'base': before or {}, 'head': {unit: entry}}
+            paths = {('base', 'skills/new-skill'): old_shared,
+                     ('base', 'upstream/new-skill'): old_upstream,
+                     ('head', 'skills/new-skill'): shared,
+                     ('head', 'upstream/new-skill'): upstream}
+            with patch.object(policy, 'registry_units', side_effect=lambda repo, rev: states[rev]), \
+                 patch.object(policy, 'tree_id', side_effect=lambda repo, rev, path: paths[(rev, path)]):
+                return policy.initial_registrations(None, 'base', 'head')
+        self.assertEqual(accepted(), {unit, ('upstream', 'new-skill')})
+        self.assertEqual(accepted(before={unit: entry}), set())
+        self.assertEqual(accepted(old_shared='old'), set())
+        self.assertEqual(accepted(old_upstream='old'), set())
+        self.assertEqual(accepted(upstream='different'), set())
+        self.assertEqual(accepted(shared=None, upstream=None), set())
 
 
 class PolicyTests(unittest.TestCase):
