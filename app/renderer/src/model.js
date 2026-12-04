@@ -49,6 +49,7 @@ export function buildMatrix(status) {
       label: active ? skill.name : `${skill.name} (${library})`,
       active, shadowedBy: skill.shadowedBy || null, copies: skill.copies || [], preferred: Boolean(skill.preferred),
       inLibrary: true, missing: null, global: skill.global, update: skill.update || null,
+      invocation: skill.invocation || null,
     };
   });
   for (const project of status.projects) {
@@ -62,6 +63,7 @@ export function buildMatrix(status) {
         label: !qualified ? name : library === null ? entry.name : `${name} (${library})`,
         active: !qualified, shadowedBy: null, copies: [], preferred: false,
         inLibrary: false, missing: MISSING_TAG[entry.state] || 'нет в библиотеке', global: null, update: null,
+        invocation: null,
       });
     }
   }
@@ -82,6 +84,7 @@ export function sortRows(rows, sort, projects = []) {
     switch (sort.column) {
       case 'skill': return row.name;
       case 'library': return row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0]);
+      case 'invocation': return row.invocation || '';
       case 'global': return row.active && row.global ? Number(row.global.enabled) : -1;
       case 'update': return row.update ? Number(row.update.policy === 'auto') : -1;
       default: return project ? (cellOf(project, row)?.state || '') : '';
@@ -120,6 +123,13 @@ export function moveLibrary(libraries, name, delta) {
   [names[from], names[to]] = [names[to], names[from]];
   return names;
 }
+// How an agent may start a skill (main/invocation.cjs): the cell text and its explanation.
+export const INVOCATION = {
+  auto: { text: 'Сам и вручную', hint: 'Агент запускает скилл сам, когда задача подходит под описание; можно вызвать и командой /имя.' },
+  manual: { text: 'Только вручную', hint: 'Только командой /имя: в SKILL.md указано disable-model-invocation: true, агент скилл не видит.' },
+  model: { text: 'Только сам', hint: 'Только агент: в SKILL.md указано user-invocable: false, в меню / скилла нет.' },
+};
+
 // Update policy of an external skill; pending: switched here, not yet merged into the library.
 export function policyCaption(update) {
   if (update.pending) return 'Ждёт принятия';

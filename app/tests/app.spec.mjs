@@ -201,6 +201,18 @@ test('sorts matrix columns by clicking and using the keyboard', async () => {
   await page.screenshot({ path: test.info().outputPath('sorted-columns.png'), fullPage: true });
 });
 
+test('shows whether a skill starts by itself or only by its /name', async () => {
+  const file = path.join(fixture.library, 'skills', OTHER, 'SKILL.md');
+  fs.writeFileSync(file, `---\nname: ${OTHER}\ndescription: Test\ndisable-model-invocation: true\n---\nBody\n`);
+  session = await launch(fixture);
+  const { page } = session;
+  await expect(page.getByRole('columnheader', { name: /^Запуск/ })).toBeVisible();
+  await expect(row(page, SHARED).getByText('Сам и вручную', { exact: true })).toBeVisible();
+  const manual = row(page, OTHER).getByText('Только вручную', { exact: true });
+  await expect(manual).toBeVisible();
+  await expect(manual).toHaveAttribute('title', /disable-model-invocation: true/);
+});
+
 test('connects a skill, asks on the last disconnect and shows global access separately', async () => {
   session = await launch(fixture);
   const { app, page } = session;

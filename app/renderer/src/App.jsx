@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  CELL_TEXT, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
+  CELL_TEXT, INVOCATION, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
   policyCaption, problems, sortRows, syncCaption, updateSummary,
 } from './model.js';
 import Resolver from './Resolver.jsx';
@@ -641,6 +641,7 @@ export default function App() {
                 <tr>
                   <th scope="col" className="skill-col" aria-sort={sort.column === 'skill' ? sort.direction : undefined}>{sortHeader('skill', 'Скилл')}</th>
                   <th scope="col" className="library-col" aria-sort={sort.column === 'library' ? sort.direction : undefined}>{sortHeader('library', 'Библиотека')}</th>
+                  <th scope="col" className="invocation-col" aria-sort={sort.column === 'invocation' ? sort.direction : undefined}>{sortHeader('invocation', 'Запуск', 'агентом или /имя')}</th>
                   <th scope="col" className="global-col" aria-sort={sort.column === 'global' ? sort.direction : undefined}>{sortHeader('global', 'Глобально', 'в папках пользователя')}</th>
                   <th scope="col" className="global-col" aria-sort={sort.column === 'update' ? sort.direction : undefined}>{sortHeader('update', 'Обновлять автоматически', 'внешние скиллы')}</th>
                   {matrix.projects.map((project) => (
@@ -664,6 +665,13 @@ export default function App() {
                       {row.missing && <span className="tag warn">{row.missing}</span>}
                     </th>
                     <td className="library-col">{row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0])}</td>
+                    <td className="invocation-col">
+                      {INVOCATION[row.invocation] && (
+                        <span className="tag invocation" data-invocation={row.invocation} title={INVOCATION[row.invocation].hint}>
+                          {INVOCATION[row.invocation].text}
+                        </span>
+                      )}
+                    </td>
                     <td className="global-col">
                       {row.global && row.active ? <GlobalSwitch row={row} busy={Boolean(busy)} onToggle={() => toggleGlobal(row)} /> : null}
                       <CopyChoice row={row} busy={Boolean(busy)} onPrefer={prefer} />
