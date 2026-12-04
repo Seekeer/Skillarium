@@ -176,6 +176,31 @@ test.afterEach(async () => {
   fs.rmSync(fixture.root, { recursive: true, force: true });
 });
 
+test('sorts matrix columns by clicking and using the keyboard', async () => {
+  session = await launch(fixture);
+  const { page } = session;
+  const names = page.locator('.matrix tbody .skill-name');
+  await expect(names).toHaveText([OTHER, SHARED]);
+  const skill = page.getByRole('button', { name: 'Скилл', exact: true });
+  await skill.click();
+  await expect(names).toHaveText([SHARED, OTHER]);
+  await expect(page.locator('thead .skill-col')).toHaveAttribute('aria-sort', 'descending');
+  await skill.press('Enter');
+  await expect(names).toHaveText([OTHER, SHARED]);
+  await page.getByRole('switch', { name: `Глобальный доступ: ${SHARED}` }).click();
+  await expect(page.getByRole('switch', { name: `Глобальный доступ: ${SHARED}` })).toHaveAttribute('aria-checked', 'false');
+  const global = page.getByRole('button', { name: 'Глобально в папках пользователя' });
+  await global.click();
+  await expect(names).toHaveText([SHARED, OTHER]);
+  await global.click();
+  await expect(names).toHaveText([OTHER, SHARED]);
+  await page.getByRole('button', { name: 'Библиотека', exact: true }).click();
+  await expect(page.locator('thead .library-col')).toHaveAttribute('aria-sort', 'ascending');
+  await page.getByRole('button', { name: 'Обновлять автоматически внешние скиллы' }).click();
+  await expect(page.locator('thead th[aria-sort]')).toHaveCount(1);
+  await page.screenshot({ path: test.info().outputPath('sorted-columns.png'), fullPage: true });
+});
+
 test('shows whether a skill starts by itself or only by its /name', async () => {
   const file = path.join(fixture.library, 'skills', OTHER, 'SKILL.md');
   fs.writeFileSync(file, `---\nname: ${OTHER}\ndescription: Test\ndisable-model-invocation: true\n---\nBody\n`);

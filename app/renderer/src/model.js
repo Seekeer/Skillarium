@@ -77,6 +77,27 @@ export function filterRows(rows, library) {
   return library ? rows.filter((row) => row.library === library) : rows;
 }
 
+// Keep the matrix's original order for equal values (including duplicate copies).
+export function sortRows(rows, sort, projects = []) {
+  const project = projects.find((item) => `project:${item.path}` === sort.column);
+  const value = (row) => {
+    switch (sort.column) {
+      case 'skill': return row.name;
+      case 'library': return row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0]);
+      case 'invocation': return row.invocation || '';
+      case 'global': return row.active && row.global ? Number(row.global.enabled) : -1;
+      case 'update': return row.update ? Number(row.update.policy === 'auto') : -1;
+      default: return project ? (cellOf(project, row)?.state || '') : '';
+    }
+  };
+  const direction = sort.direction === 'descending' ? -1 : 1;
+  return [...rows].sort((left, right) => {
+    const a = value(left);
+    const b = value(right);
+    return direction * (typeof a === 'string' ? a.localeCompare(b, 'ru', { numeric: true }) : a - b);
+  });
+}
+
 export function cellOf(project, row) {
   return project.skills.find((entry) => sameCopy(entry, row)) || null;
 }

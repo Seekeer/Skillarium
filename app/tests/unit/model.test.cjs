@@ -8,6 +8,25 @@ const load = () => import(pathToFileURL(path.join(__dirname, '..', '..', 'render
 
 const global = (enabled = true) => ({ enabled, manual: false, pending: null, links: {} });
 
+test('sorts copies by displayed values without mutating the source rows', async () => {
+  const { sortRows } = await load();
+  const rows = [
+    { name: 'skill10', library: 'z', active: true, global: global(true), update: { policy: 'auto' } },
+    { name: 'skill2', library: 'a', active: true, global: global(false), update: { policy: 'review' } },
+    { name: 'skill1', library: 'a', active: false, global: global(true), update: null },
+  ];
+  const sorted = (column, direction = 'ascending') => sortRows(rows, { column, direction }).map((row) => row.name);
+  assert.deepStrictEqual(sorted('skill'), ['skill1', 'skill2', 'skill10']);
+  assert.deepStrictEqual(sorted('skill', 'descending'), ['skill10', 'skill2', 'skill1']);
+  assert.deepStrictEqual(sorted('library'), ['skill2', 'skill1', 'skill10']);
+  assert.deepStrictEqual(sorted('global'), ['skill1', 'skill2', 'skill10']);
+  assert.deepStrictEqual(sorted('update'), ['skill1', 'skill2', 'skill10']);
+  assert.deepStrictEqual(rows.map((row) => row.name), ['skill10', 'skill2', 'skill1']);
+  const project = { path: '/project', skills: [{ skill: 'skill2', library: 'a', state: 'applied' }] };
+  assert.deepStrictEqual(sortRows(rows, { column: 'project:/project', direction: 'descending' }, [project]).map((row) => row.name),
+    ['skill2', 'skill10', 'skill1']);
+});
+
 // Two libraries: "shared" in both (team wins), "own" only in personal.
 function status() {
   return {
