@@ -108,6 +108,30 @@ class ClientSetup:
 
 @unittest.skipUnless(WINDOWS and POWERSHELL, 'Windows PowerShell unavailable')
 class PowerShellClientSetupTests(ClientSetup, unittest.TestCase):
+    def test_prompted_token_connects_without_leaking_token(self):
+        wrapper = self.root / 'prompted setup.ps1'
+        wrapper.write_text("""param([string]$Setup, [string]$Library)
+function Read-Host {
+    param([string]$Prompt, [switch]$AsSecureString)
+    if (-not $AsSecureString) { throw 'Token must be read securely.' }
+    ConvertTo-SecureString '  alice-token  ' -AsPlainText -Force
+}
+& $Setup -Library $Library -NoApp -NoSchedule -NoLaunch
+exit $LASTEXITCODE
+""", encoding='utf-8')
+        result = subprocess.run(
+            [POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+             '-File', str(wrapper), '-Setup', str(ROOT / 'scripts' / 'setup-client.ps1'),
+             '-Library', self.gitea.url('alice', 'skills')],
+            env=self.env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, output)
+        self.assertIn('CONNECTED: ' + self.gitea.url('alice', 'skills'), output)
+        self.assertNotIn('alice-token', output)
+        self.assertIn('alice-token', (self.home / '.git-credentials').read_text(encoding='utf-8'))
+        self.assertIn('Shared text',
+                      (self.home / '.agents' / 'skills' / 'first-skill' / 'SKILL.md').read_text(encoding='utf-8'))
+
     def config_file(self):
         return self.home / 'AppData' / 'Roaming' / 'Skillarium' / 'config.json'
 

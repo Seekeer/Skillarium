@@ -50,7 +50,7 @@ function Split-LibraryUrl {
 function Read-Token {
     if ($TokenFile) { $token = (Get-Content -LiteralPath $TokenFile -Raw).Trim() }
     else {
-        Write-Output 'Gitea access token for the library (write:repository); it goes to the Git credential helper.'
+        Write-Host 'Gitea access token for the library (read:user, write:repository); it goes to the Git credential helper.'
         $secure = Read-Host -AsSecureString 'Token'
         $pointer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
         try { $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($pointer) }
