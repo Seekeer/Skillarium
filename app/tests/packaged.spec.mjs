@@ -29,6 +29,8 @@ test('deploys its engine, keeps a newer one and checks for updates', async () =>
     SKILLARIUM_NO_INSTALL: '1',
     // The runtime of schedules is there: nothing is downloaded for them.
     SKILLARIUM_NODE: process.execPath,
+    // On Linux the updater works only inside an AppImage, which names itself like this.
+    ...(windows ? {} : { APPIMAGE: path.join(root, 'Skillarium.AppImage') }),
   };
   for (const folder of [env.APPDATA, env.LOCALAPPDATA, env.XDG_CONFIG_HOME]) fs.mkdirSync(folder, { recursive: true });
   const about = async () => {

@@ -13,7 +13,7 @@ import { SUPPORTED_FORMAT, formatOf } from './library.ts';
 import { tryLock, type Lock } from './locks.ts';
 import { repairUpdates } from './schedule.ts';
 import {
-  Failure, homeDir, isFile, isFolder, isObject, messageOf, randomId, readText, rename, windows, type Output,
+  Failure, homeDir, isFile, isFolder, isObject, messageOf, randomId, readText, rename, run, windows, type Output,
 } from './system.ts';
 
 const KEEP = 2;
@@ -169,15 +169,23 @@ export async function ensureRuntime(output: Output, home: string, engine: string
   if (crypto.createHash('sha256').update(archive).digest('hex') !== runtime.sha256) {
     throw new Failure(`Checksum mismatch for ${runtime.archive}; nothing changed.`);
   }
-  const root = `${runtime.archive.replace(/\.(zip|tar\.gz)$/, '')}/`;
-  const wanted = new Map([[`${root}node.exe`, 'node.exe'], [`${root}bin/node`, 'node'], [`${root}LICENSE`, 'LICENSE']]);
-  const files = windows ? readZip(archive, (name) => wanted.has(name)) : readTar(zlib.gunzipSync(archive));
+  const root = runtime.archive.replace(/\.(zip|tar\.gz)$/, '');
   const target = path.join(home, 'runtime', runtime.name);
   const incoming = path.join(home, 'runtime', `.incoming-${randomId(8)}`);
+  fs.mkdirSync(incoming, { recursive: true });
   try {
-    for (const file of files) {
-      const name = wanted.get(file.name);
-      if (name) unpack([{ ...file, name }], incoming);
+    if (windows) {
+      const files = readZip(archive, (name) => name === `${root}/node.exe` || name === `${root}/LICENSE`);
+      unpack([...files].map((file) => ({ ...file, name: path.posix.basename(file.name) })), incoming);
+    } else {
+      // Unpacked in memory the archive takes half a gigabyte; servers may not have it.
+      const file = path.join(incoming, runtime.archive);
+      fs.writeFileSync(file, archive);
+      const result = await run('tar', ['-xzf', file, '-C', incoming, '--strip-components=1', `${root}/bin/node`, `${root}/LICENSE`]);
+      if (result.code !== 0) throw new Failure(`Cannot unpack ${runtime.archive}: ${result.stderr.toString('utf8').trim()}`);
+      fs.renameSync(path.join(incoming, 'bin', 'node'), path.join(incoming, 'node'));
+      fs.rmdirSync(path.join(incoming, 'bin'));
+      fs.unlinkSync(file);
     }
     if (!isFile(path.join(incoming, path.basename(runtimeProgram(home, runtime))))) throw new Failure(`Broken archive: ${runtime.archive}`);
     // A run started at the same time may have finished first.

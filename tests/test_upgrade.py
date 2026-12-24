@@ -25,9 +25,9 @@ HAS_OLD_CLIENT = bool(POWERSHELL) if WINDOWS else all(shutil.which(tool) for too
 NODE_VERSION = '99.0.0'
 
 
-def runtime_archive():
+def runtime_archive(version=NODE_VERSION):
     """The Node.js of this test packed like the archives of nodejs.org; not compressed, to be quick."""
-    data, name = io.BytesIO(), f'node-v{NODE_VERSION}'
+    data, name = io.BytesIO(), f'node-v{version}'
     program = Path(client.NODE).resolve().read_bytes()
     if WINDOWS:
         with zipfile.ZipFile(data, 'w', zipfile.ZIP_STORED) as archive:
@@ -198,6 +198,35 @@ class UpgradeTests(unittest.TestCase):
         self.scheduled('sync-hidden')
         self.assertIn('Edit under 0.9.1', self.published())
         self.assertEqual(len([path for path in self.releases.requests if path.endswith(self.runtime)]), 1)
+
+    def test_a_new_node_arrives_before_the_switch_and_the_old_one_leaves(self):
+        self.publish_new('0.9.0')
+        self.scheduled('update-hidden')
+        self.scheduled('sync-hidden')
+        # The next engine is pinned to another Node.js; its archive is damaged at first.
+        runtimes = self.home / 'runtime'
+        old_name, name = self.runtime, self.runtime.replace(NODE_VERSION, '99.1.0')
+        archive = runtime_archive('99.1.0')[1]
+        pins = next(data for path, _, data in self.new_files if path == 'client/runtime.txt').decode()
+        pins = pins.replace(NODE_VERSION, '99.1.0').replace(hashlib.sha256(self.archive).hexdigest(), hashlib.sha256(archive).hexdigest())
+        files = [(path, mode, pins.encode() if path == 'client/runtime.txt' else data) for path, mode, data in self.new_files]
+        for version in ('0.9.1', '0.9.2', '0.9.3'):
+            self.releases.publish(version, files=files)
+            folder = self.releases.folder / ('v' + version)
+            if version == '0.9.1':
+                (folder / name).write_bytes(archive[:-1] + b'?')
+                self.scheduled('update-hidden', expected=1)
+                self.assertEqual(self.version(), '0.9.0')
+                self.assertEqual([item.name for item in runtimes.iterdir()], [f'node-v{NODE_VERSION}'])
+            (folder / name).write_bytes(archive)
+            self.scheduled('update-hidden')
+            self.assertEqual(self.version(), version)
+            self.assertTrue((runtimes / 'node-v99.1.0').is_dir())
+        # Nothing kept for a rollback needs the first Node.js any more.
+        self.assertEqual(sorted(item.name for item in (self.home / 'versions').iterdir()), ['0.9.1', '0.9.2', '0.9.3'])
+        self.assertEqual([item.name for item in runtimes.iterdir()], ['node-v99.1.0'], old_name)
+        self.scheduled('sync-hidden')
+        self.assertTrue(self.lib.installed().exists())
 
     def test_app_of_the_old_release_connects_a_library_with_the_new_engine(self):
         self.publish_new('0.9.0')
