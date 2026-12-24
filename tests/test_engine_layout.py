@@ -10,8 +10,10 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
+import client
 from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, Library
 
 WINDOWS = os.name == 'nt'
@@ -218,6 +220,59 @@ class ServerFormatTests(unittest.TestCase):
                                 env=dict(lib.env, SKILLARIUM_LIBRARY=str(lib.server)),
                                 capture_output=True, text=True, encoding='utf-8', cwd=str(lib.root))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class AdapterTests(unittest.TestCase):
+    """Files of the new engine that older ones call: names and values reach the client as they were given."""
+
+    VALUES = ['C:\\My Skills\\', '', 'say "hi" now', 'a\\"b', "it's", 'it’s', '$HOME', '$(throw 1)', '`', "'; exit 9; '", '; exit 9', '%PATH%', '*', 'line\nexit 9', '--force']
+    CALLS = (('install', 'legacy-install', ['-Mode', 'Review', '-Skill', *VALUES, '-Library', 'C:\\Lib']),
+             ('projects', 'projects', ['-Library', 'C:\\Lib', 'bind', *VALUES]),
+             ('scripts/setup-client', 'legacy-client', ['-Library', 'https://host/owner/skills.git', '-FromApp', '-Path', *VALUES, '-NoApp']))
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='skillarium adapters ')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.engine = client.copy_engine(self.root / "O'Neil engine")
+        self.received = self.root / 'received.json'
+        # In place of the client: writes down what it was given.
+        (self.engine / 'client' / 'dist' / 'skillarium.cjs').write_text(
+            'const passed = process.env.SKILLARIUM_ARGUMENTS;\n'
+            'require("node:fs").writeFileSync(process.env.RECEIVED, passed ?? JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 7;\n', encoding='utf-8')
+        self.env = dict(os.environ, RECEIVED=str(self.received), SKILLARIUM_HOME=str(self.root / 'home'))
+
+    def assert_received(self, command, expected):
+        result = subprocess.run(command, env=self.env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.received.read_text(encoding='utf-8')), expected)
+        self.received.unlink()
+
+    @unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')
+    def test_bash_files(self):
+        for file, command, arguments in self.CALLS:
+            with self.subTest(file=file):
+                self.assert_received(['bash', str(self.engine / f'{file}.sh'), *arguments], [command, *arguments])
+
+    @unittest.skipUnless(POWERSHELL, 'Windows PowerShell unavailable')
+    def test_powershell_files(self):
+        shell = [POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']
+        # The engine 0.9.0 hands the rest of its arguments to a file of the engine it has just installed.
+        caller = self.root / 'caller.ps1'
+        caller.write_text('$rest = $args[1..($args.Count - 1)]\n& $args[0] @rest\nexit $LASTEXITCODE\n', encoding='utf-8')
+        for file, command, arguments in self.CALLS:
+            path = str(self.engine / f'{file}.ps1')
+            for call in ([path], [str(caller), path]):
+                with self.subTest(file=file, through=len(call)):
+                    self.assert_received([*shell, *call, *arguments], [command, *arguments])
+
+    @unittest.skipUnless(WINDOWS, 'Windows only')
+    def test_task_of_a_library(self):
+        launcher = str(self.engine / 'scripts' / 'sync-hidden.vbs')
+        for library in ([], ["C:\\it's my library; $HOME"]):
+            with self.subTest(library=library):
+                self.assert_received([os.path.join(os.environ['SystemRoot'], 'System32', 'wscript.exe'), '//B', '//NoLogo', launcher, *library],
+                                     ['legacy-install', '--sync-only', *(['--library', *library] if library else [])])
 
 
 if __name__ == '__main__':

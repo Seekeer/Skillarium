@@ -13,7 +13,8 @@ import unittest
 
 from fake_gitea import FakeGitea
 from fake_releases import FakeReleases
-from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
+from fixture import HAS_BASH_CLIENT, POWERSHELL, PWSH, ROOT, TEST_TASK
+import old_engine
 import typed
 
 WINDOWS = os.name == 'nt'
@@ -123,6 +124,44 @@ class ClientSetup:
 @unittest.skipUnless(WINDOWS and POWERSHELL, 'Windows PowerShell unavailable')
 class PowerShellClientSetupTests(ClientSetup, unittest.TestCase):
     setup = [POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'setup-client.ps1')]
+
+    def connect_from_memory(self, program):
+        """The published script on a clean machine, as the README runs it. The engine is the newest
+        release: 0.9.0 as it was released, as long as the new client has only a pre-release."""
+        self.releases.publish(old_engine.BRIDGE, files=old_engine.files(old_engine.BRIDGE))
+        self.releases.publish('1.0.0-beta.1', prerelease=True)
+        block = f"([scriptblock]::Create([IO.File]::ReadAllText('{ROOT / 'scripts' / 'skillarium.ps1'}')))"
+        for version in (old_engine.BRIDGE, '1.0.0'):
+            if version == '1.0.0':
+                self.releases.publish(version)
+            self.env['SKILLARIUM_HOME'] = str(self.root / f"O'Neil {version}")
+            path = self.home / f'My Skills {version}'
+            # 0.9.0 itself breaks a backslash at the end of a path with spaces, when it calls Git.
+            written = str(path) if version == old_engine.BRIDGE else f'{path}\\'
+            for token, code, outcome in (('bob-token', 1, 'cannot write to alice/skills'), ('alice-token', 0, 'CONNECTED: ' + self.gitea.url('alice', 'skills')),
+                                         ('alice-token', 0, 'Existing clone kept')):
+                command = (f"& {block} client -Library '{self.gitea.url('alice', 'skills')}' -Path '{written}' -Name 'team-{version}' "
+                           f"-NoApp -TokenFile '{self.token(token)}' -NoSchedule -NoLaunch; \"code $LASTEXITCODE\"")
+                result = subprocess.run([program, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-Command', command],
+                                        env=self.env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+                output = result.stdout + result.stderr
+                self.assertIn(outcome, output)
+                self.assertIn(f'code {code}', output)
+            self.assertEqual((Path(self.env['SKILLARIUM_HOME']) / 'current' / 'VERSION').read_text(encoding='utf-8').strip(), version)
+            self.assertTrue((path / 'skills' / 'first-skill' / 'SKILL.md').is_file())
+            connected = json.loads(self.config_file().read_text(encoding='utf-8'))['libraries']
+            self.assertEqual([(item['name'], Path(item['path']).resolve()) for item in connected], [(f'team-{version}', path.resolve())])
+            self.assertTrue(os.path.samefile(self.home / '.agents' / 'skills' / 'first-skill', path / 'skills' / 'first-skill'))
+            self.config_file().unlink()  # the next one is a clean machine again
+            for link in (self.home / '.agents' / 'skills' / 'first-skill', self.home / '.claude' / 'skills' / 'first-skill'):
+                os.rmdir(link)
+
+    def test_published_script_connects_a_library_on_a_clean_machine(self):
+        self.connect_from_memory(POWERSHELL)
+
+    @unittest.skipUnless(PWSH, 'PowerShell 7 is not installed')
+    def test_published_script_connects_a_library_on_a_clean_machine_from_powershell_7(self):
+        self.connect_from_memory(PWSH)
 
     def owners(self):
         """SIDs of the owners of the folders Git checks before it reads a clone."""

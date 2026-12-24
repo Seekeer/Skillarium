@@ -8,17 +8,17 @@ import base64
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
 import unittest
 
 from fake_releases import FakeReleases
-from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
+from fixture import HAS_BASH_CLIENT, POWERSHELL, PWSH, ROOT, TEST_TASK
 import old_engine
 
 WINDOWS = os.name == 'nt'
-PWSH = shutil.which('pwsh')
 
 
 class EngineInstall:
@@ -260,27 +260,58 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
 
     def assert_arguments_arrive(self, program):
         """The published script, run from memory in program, hands its arguments to the installed engine."""
-        self.home = self.root / "O'Neil\u2019s engine home"
+        self.home = self.root / "O'Neil’s $HOME; engine"
         engine = self.home / 'current'
         for folder in ('scripts', 'client/dist'):
             (engine / folder).mkdir(parents=True)
         (engine / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
         # Before 1.0 an engine is PowerShell; it stays where Node.js cannot run, so the script goes on meeting it.
-        (engine / 'scripts' / 'skillarium.ps1').write_text(
-            'if ($env:SKILLARIUM_ARGUMENTS) { "left behind" }\nforeach ($item in $args) { "[$item]" }\nexit 7\n', encoding='utf-8')
+        # Like that engine, this one hands the rest to a script that binds its parameters by name.
+        (engine / 'scripts' / 'skillarium.ps1').write_text("""
+if ($env:SKILLARIUM_ARGUMENTS) { 'left behind' }
+$rest = @(if ($args.Count -gt 1) { $args[1..($args.Count - 1)] })
+if ($args[0] -eq 'client') { & (Join-Path $PSScriptRoot 'setup-client.ps1') @rest }
+else { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject @($args)))) }
+exit 7
+""", encoding='utf-8')
+        (engine / 'scripts' / 'setup-client.ps1').write_text("""
+[CmdletBinding()] param([Parameter(Mandatory = $true)][string]$Library, [string]$Path, [string]$Name = 'default', [switch]$NoApp, [switch]$FromApp)
+$bound = [ordered]@{ Library = $Library; Path = $Path; Name = $Name; NoApp = [bool]$NoApp; FromApp = [bool]$FromApp }
+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $bound)))
+""", encoding='utf-8')
         block = f"([scriptblock]::Create([IO.File]::ReadAllText('{ROOT / 'scripts' / 'skillarium.ps1'}')))"
+
+        def run(*arguments):
+            # Typed by a person: names as they are, values in quotes.
+            quoted = ' '.join(item if re.fullmatch('-?[A-Za-z]+', item) else "'" + re.sub("(['’])", r'\1\1', item) + "'" for item in arguments)
+            command = f'& {block} {quoted}; "code $LASTEXITCODE"; "after $env:SKILLARIUM_ARGUMENTS"'
+            result = subprocess.run([program, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-EncodedCommand',
+                                     base64.b64encode(command.encode('utf-16-le')).decode()],
+                                    env=dict(os.environ, SKILLARIUM_HOME=str(self.home)), capture_output=True, text=True, encoding='utf-8', errors='replace')
+            lines = result.stdout.splitlines()
+            self.assertEqual(lines[1:], ['code 7', 'after '], result.stdout + result.stderr)
+            return json.loads(base64.b64decode(lines[0]))
+
+        url = 'https://host/owner/skills.git'
+        values = ['C:\\My Skills\\', 'C:\\Token\\', '\\\\host\\my share\\\\', '', 'say "hi" now', 'a\\"b', 'two  spaces ', "it's", 'it’s', "'", '"',
+                  '$HOME', '$(throw 1)', '`', '`"; exit 9; `"', "'; exit 9; '", '’; exit 9; ’', '; exit 9', '%PATH%', '100%', 'a & b | c > d', '@x', '-', '--force', '-5',
+                  '-Name x', '-Name\nexit 9', 'line\nexit 9', '#', '(1)', '{1}']
         for kind in ('before 1.0', 'new'):
             if kind == 'new':
                 (engine / 'client' / 'dist' / 'skillarium.cjs').write_text(
-                    'for (const item of JSON.parse(process.env.SKILLARIUM_ARGUMENTS)) console.log(`[${item}]`);\nprocess.exitCode = 7;\n', encoding='utf-8')
-            for arguments in ([], ['status'], ['client', '-Library', 'https://host/owner/skills.git', '-Path', 'C:\\My Skills\\', '-Name', '',
-                                               '-TokenFile', 'C:\\Token\\', '\\\\host\\my share\\\\', 'say "hi" now', 'a\\"b', 'two  spaces ', "it's"]):
-                quoted = ' '.join(item if item.startswith('-') else "'" + item.replace("'", "''") + "'" for item in arguments)
-                result = subprocess.run([program, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-EncodedCommand',
-                                         base64.b64encode(f'& {block} {quoted}; "code $LASTEXITCODE"'.encode('utf-16-le')).decode()],
-                                        env=dict(os.environ, SKILLARIUM_HOME=str(self.home)), capture_output=True, text=True, encoding='utf-8', errors='replace')
+                    'console.log(Buffer.from(process.env.SKILLARIUM_ARGUMENTS).toString("base64"));\nprocess.exitCode = 7;\n', encoding='utf-8')
+            for arguments in ([], ['status'], ['add', *values, '-Library', 'x']):
                 with self.subTest(engine=kind, arguments=len(arguments)):
-                    self.assertEqual(result.stdout.splitlines(), [*(f'[{item}]' for item in arguments), 'code 7'], result.stderr)
+                    self.assertEqual(run(*arguments), arguments)
+            if kind == 'new':
+                break
+            for arguments, bound in (
+                    (['-Library', url, '-Path', 'C:\\My Skills', '-NoApp'], dict(Path='C:\\My Skills', NoApp=True)),
+                    (['-NoApp', '-Path', 'C:\\My Skills\\', '-FromApp', '-Library', url, '-Name', ''], dict(Path='C:\\My Skills\\', Name='', NoApp=True, FromApp=True)),
+                    (['-Name', "'; exit 9; '", '-Path', '$(throw 1)', '-Library', url], dict(Name="'; exit 9; '", Path='$(throw 1)')),
+                    ([url, 'C:\\it’s "here"\\', '-FromApp'], dict(Path='C:\\it’s "here"\\', FromApp=True))):
+                with self.subTest(bound=bound):
+                    self.assertEqual(run('client', *arguments), {'Library': url, 'Path': '', 'Name': 'default', 'NoApp': False, 'FromApp': False, **bound})
 
     def test_bootstrap_passes_arguments_unchanged(self):
         self.assert_arguments_arrive(POWERSHELL)

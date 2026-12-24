@@ -127,19 +127,23 @@ try {
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ('skillarium-' + [Guid]::NewGuid().ToString('N'))
         $engine = Get-BootstrapEngine $temporary
     }
-    $isScript = -not (Test-Path -LiteralPath (Join-Path $engine $client))
-    if (-not $isScript) { $node = Get-Node $engine }
-    # Each PowerShell breaks quotes, empty arguments and trailing backslashes of programs in its own way; JSON arrives as it is.
-    $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
-    try {
-        if ($isScript) {
-            # An engine before 1.0 is PowerShell itself.
-            $script = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $engine 'scripts\skillarium.ps1'))
-            & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -Command (
-                '$passed = ConvertFrom-Json $env:SKILLARIUM_ARGUMENTS; Remove-Item Env:SKILLARIUM_ARGUMENTS; ' +
-                "& '$script' @passed; exit `$LASTEXITCODE")
-        } else { & $node (Join-Path $engine $client) }
-    } finally { Remove-Item Env:SKILLARIUM_ARGUMENTS -ErrorAction SilentlyContinue }
+    # In a variable: each PowerShell breaks quotes, empty arguments and trailing backslashes of programs in its own way.
+    if (Test-Path -LiteralPath (Join-Path $engine $client)) {
+        $program = Get-Node $engine
+        $start = @(Join-Path $engine $client)
+        $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
+    } else {
+        # An engine before 1.0 is PowerShell itself: names of parameters go to it as names, all the rest as literals.
+        $program = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $start = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
+            '$command = $env:SKILLARIUM_ARGUMENTS; Remove-Item Env:SKILLARIUM_ARGUMENTS; Invoke-Expression $command; exit $LASTEXITCODE')
+        $words = @(Join-Path $engine 'scripts\skillarium.ps1') + $arguments | ForEach-Object {
+            if ($_ -match '\A-[A-Za-z][A-Za-z0-9-]*:?\z') { $_ }
+            else { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($_) + "'" }
+        }
+        $env:SKILLARIUM_ARGUMENTS = '& ' + ($words -join ' ')
+    }
+    try { & $program @start } finally { Remove-Item Env:SKILLARIUM_ARGUMENTS -ErrorAction SilentlyContinue }
     $code = $LASTEXITCODE
     # A custom SKILLARIUM_HOME (tests, portable setups) leaves the user PATH alone.
     if (-not $env:SKILLARIUM_HOME -and (-not $installed -or $arguments[0] -eq 'install') -and (Test-Path -LiteralPath (Join-Path $root 'bin\skillarium.cmd'))) {

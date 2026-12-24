@@ -20,6 +20,7 @@ import old_engine
 TEST_TASK = 'Skillarium-Test-' + uuid.uuid4().hex
 HAS_BASH_CLIENT = os.name != 'nt' and bool(shutil.which('bash'))
 POWERSHELL = shutil.which('powershell.exe') if os.name == 'nt' else None
+PWSH = shutil.which('pwsh') if os.name == 'nt' else None  # PowerShell 7
 
 
 class Library:
