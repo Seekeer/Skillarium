@@ -3,7 +3,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: 'tests',
   // tests/unit runs under node --test.
-  testMatch: '*.spec.mjs',
+  testMatch: 'app.spec.mjs',
   timeout: 300_000,
   // An action runs Git many times, which takes seconds on Windows.
   expect: { timeout: 30_000 },

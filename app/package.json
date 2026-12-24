@@ -14,7 +14,8 @@
     "build": "node build.mjs && vite build",
     "check": "tsc --noEmit",
     "start": "npm run client && npm run build && electron .",
-    "test": "npm run check && npm run client && npm run build && node --test \"tests/unit/*.test.ts\" && playwright test",
+    "test": "npm run check && npm run client && npm run build && node --test \"tests/unit/*.test.ts\" && electron --version && playwright test",
+    "test:packaged": "playwright test --config playwright.packaged.config.mjs",
     "dist": "npm run build && electron-builder --publish never"
   },
   "build": {

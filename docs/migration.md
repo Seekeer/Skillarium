@@ -95,7 +95,7 @@ git -C ~/agent-skills push origin skillarium/remove-engine
 
 ## Если что-то пошло не так
 
-- До шага 4 всё обратимо: `SKILLARIUM_NO_BRIDGE=1` оставляет машину на
+- До шага 4 всё обратимо: `SKILLARIUM_NO_BRIDGE=1` (для движка 0.2.x внутри библиотеки) оставляет машину на
   встроенном движке, а `install.ps1 -Mode Install` / `install.sh` из клона
   возвращают прежнее расписание.
 - Неудачный выпуск движка: `skillarium rollback` на машине.

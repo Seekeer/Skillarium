@@ -99,3 +99,9 @@ jobs:
       - name: Electron UI tests
         if: runner.os == 'Windows'
         run: npm test
+      - name: The packaged app deploys its engine and checks for updates
+        shell: bash
+        run: |
+          python ../release/build_engine.py --version "$(node -p 'require("./package.json").version')" --stage build/engine
+          npx electron-builder --dir --publish never
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a npm run test:packaged; else npm run test:packaged; fi

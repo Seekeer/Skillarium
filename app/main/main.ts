@@ -1,7 +1,7 @@
 // Electron shell of the local app. The client itself (../client/src) runs in this process:
 // every change of files and Git is one of its commands.
 import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
-import updater from 'electron-updater';
+import { autoUpdater } from 'electron-updater';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +25,7 @@ const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 const repositoryRoot = path.dirname(app.getAppPath());
 let engine = repositoryRoot;
 let window: BrowserWindow | null = null;
-const updates = createUpdates({ app, loadUpdater: () => updater.autoUpdater });
+const updates = createUpdates({ app, loadUpdater: () => autoUpdater });
 
 // --- Which library --------------------------------------------------------------------------
 
