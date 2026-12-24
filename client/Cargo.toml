@@ -1,0 +1,47 @@
+[package]
+name = "skillarium"
+version = "0.0.0" # the release version is the engine's VERSION file, from app/package.json
+edition = "2024"
+rust-version = "1.89"
+description = "Skillarium client: the command, the schedules and what the app calls"
+publish = false
+
+[dependencies]
+flate2 = "1.1"
+getrandom = "0.4"
+indexmap = { version = "2", features = ["serde"] }
+regex-lite = "0.1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+sha2 = "0.11"
+
+# Certificates are the machine's own on both systems: Windows does TLS itself.
+[target.'cfg(windows)'.dependencies]
+native-tls = "0.2"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

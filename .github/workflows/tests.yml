@@ -15,27 +15,30 @@ on:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-      - name: Client types, unit tests and bundle
+      - name: Client checks, unit tests and program
         working-directory: client
         run: |
-          npm ci
-          npm run check
-          npm run build
-          npm test
+          sudo apt-get install -y -q musl-tools
+          target="$(uname -m)-unknown-linux-musl"
+          rustup target add "$target"
+          cargo clippy --locked --all-targets --target "$target" -- -D warnings
+          cargo test --locked --target "$target"
+          python3 build.py
+          # Nothing of the system is needed to run it.
+          file "dist/skillarium-$(uname -m)" | grep -E 'static(ally|-pie) linked'
       - name: Server, policy, migration and the client on Linux (real symlinks and flock)
         run: |
-          # jq, flock and curl are for the 0.2.3 engine the update tests start from.
+          # jq, flock and curl are for the engines before 1.0 the update tests start from.
           command -v git jq curl flock
           git --version
           python3 tests/parallel.py
@@ -54,18 +57,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: client/package-lock.json
-      - name: Client unit tests and bundle
+      - name: Client checks and unit tests
+        if: matrix.part == 1
         working-directory: client
         shell: bash
         run: |
-          npm ci
-          npm run build
-          npm test
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Client program
+        run: python client/build.py
       - name: Server, policy and the client on Windows with real junctions
         # Not pwsh: the engine 0.2.3 of the update tests loses commands under its module path.
         shell: powershell
@@ -94,14 +94,20 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: |
-            app/package-lock.json
-            client/package-lock.json
-      - run: npm ci --prefix ../client
+          cache-dependency-path: app/package-lock.json
+      - name: Static programs need the C library of musl
+        if: runner.os == 'Linux'
+        working-directory: client
+        run: |
+          sudo apt-get install -y -q musl-tools
+          rustup target add x86_64-unknown-linux-musl
       - run: npm ci
       - name: Electron UI tests (Linux needs a virtual display)
         if: runner.os == 'Linux'

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import type { StatusReport } from '../../../client/src/index.ts';
+import type { StatusReport } from '../../shared/client.ts';
 import { invocationOf, withInvocation } from '../../main/invocation.ts';
 
 test('reads the invocation flags of the frontmatter', () => {

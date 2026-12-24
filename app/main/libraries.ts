@@ -1,13 +1,9 @@
 // Which libraries the app works with. The client's status already covers all connected
 // ones, so the app only needs one library to start from: an explicit choice, or the first
 // connected one that is reachable.
-import { configuredEntries, isLibrary, readConfig, type ConfiguredLibrary } from '../../client/src/index.ts';
 import type { Selection } from '../shared/api.ts';
-
-/** Connected libraries; the app starts even with a configuration it cannot read. */
-export function connectedLibraries(): ConfiguredLibrary[] {
-  try { return configuredEntries(readConfig()); } catch { return []; }
-}
+import type { ConfiguredLibrary } from '../shared/client.ts';
+import { isLibrary } from './client.ts';
 
 interface Choice {
   /** A folder chosen for this app (environment, settings, development checkout). */

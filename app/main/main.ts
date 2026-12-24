@@ -1,29 +1,27 @@
-// Electron shell of the local app. The client itself (../client/src) runs in this process:
-// every change of files and Git is one of its commands.
-import { app, BrowserWindow, dialog, ipcMain, session } from 'electron';
+// Electron shell of the local app. Every change of files and Git is a command of the client,
+// the program of the engine this app carries (client.ts).
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  Terminal, callConnect, callProjects, channelOf, deployBundledEngine, engineHome, isLibrary, useLockHelper, useSystemProxy, versionOf,
-  type Answer, type ConflictReport, type ConflictResolution, type StatusReport,
-} from '../../client/src/index.ts';
 import type { About, ConnectRequest, Selection, Status, UpdateState } from '../shared/api.ts';
-import { withInvocation } from './invocation.ts';
-import { connectedLibraries, locate } from './libraries.ts';
+import type { Answer, ConflictReport, ConflictResolution, StatusReport } from '../shared/client.ts';
+import { callClient, channelOf, connectedLibraries, engineHome, isLibrary, versionOf } from './client.ts';
+import { SKILL_NAME, withInvocation } from './invocation.ts';
+import { locate } from './libraries.ts';
 import { createUpdates } from './updates.ts';
 
-const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 // A project entry: "name", or "owner/repo:name" for the copy of one library.
 const ENTRY = /^(?:[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:)?[a-z0-9]+(-[a-z0-9]+)*$/;
 const LIBRARY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
-// The folder schedules and links go through. A development checkout runs the repository's
-// own engine; the packaged app has an installed one, which may still be the older one.
 const repositoryRoot = path.dirname(app.getAppPath());
-let engine = repositoryRoot;
+/** The engine whose client this app runs: its own, or that of a development checkout. */
+const carried = app.isPackaged ? path.join(process.resourcesPath, 'engine') : repositoryRoot;
+/** The folder schedules and links go through: the installed engine, once there is one. */
+let engine = carried;
 let window: BrowserWindow | null = null;
 const updates = createUpdates({ app, loadUpdater: () => autoUpdater });
 
@@ -107,12 +105,13 @@ function resolution(request: Partial<ConflictResolution> | null | undefined): Co
 
 // --- Calls of the client ---------------------------------------------------------------------------
 
-function runIn<T>(library: string | null, args: string[], choices?: ConflictResolution): Promise<Answer<T>> {
+function runIn<T>(library: string | null, args: string[], input?: string): Promise<Answer<T>> {
   const { base, source } = selection();
   if (!base) return Promise.resolve({ code: 1, json: null, messages: ['Библиотека скиллов не подключена.'] });
   // Connected libraries need no argument: an explicit one would bring back a library that a
   // disconnect running at the same time removes. Only an override has to be passed on.
-  return callProjects<T>(library ?? (source ? base : ''), args, choices);
+  const chosen = library ?? (source ? base : '');
+  return callClient<T>(carried, ['projects', ...(chosen ? ['--library', chosen] : []), ...args], { input });
 }
 const run = <T>(...args: string[]): Promise<Answer<T>> => runIn<T>(null, args);
 
@@ -150,7 +149,9 @@ ipcMain.handle('connect', async (_event, request: Partial<ConnectRequest> | unde
   if (folder && !path.isAbsolute(folder)) problems.push(`Папка должна быть полным путём, например ${path.join(os.homedir(), 'Skillarium', 'library')}.`);
   if (name && !LIBRARY_NAME.test(name)) problems.push('Имя библиотеки — латинские буквы, цифры, точка, дефис или подчёркивание, без пробелов.');
   if (problems.length) return { code: 2, messages: problems };
-  const { code, messages } = await callConnect(engine, { library: url, token, path: folder, name });
+  const options = Object.entries({ '--path': folder, '--name': name }).filter(([, value]) => value).flat();
+  const { code, messages } = await callClient(carried, ['legacy-client', '--from-app', '--library', url, '--token-file', '-', ...options],
+    { engine, input: token });
   // A chosen folder that is not a library would keep hiding the new connection.
   const chosen = readSettings().library;
   if (code === 0 && chosen && !isLibrary(chosen)) saveLibrary(undefined);
@@ -196,7 +197,7 @@ ipcMain.handle('order', (_event, names) => {
 // The client refuses (exit 1, with the reason) while the clone has unpublished changes.
 ipcMain.handle('disconnect', (_event, name, force) => (force
   ? run('disconnect', libraryName(name), '--force') : run('disconnect', libraryName(name))));
-ipcMain.handle('resolve', (_event, library, request) => runIn(libraryPath(library), ['resolve', 'request'], resolution(request)));
+ipcMain.handle('resolve', (_event, library, request) => runIn(libraryPath(library), ['resolve', '-'], JSON.stringify(resolution(request))));
 
 // --- The app itself ----------------------------------------------------------------------------------
 
@@ -221,37 +222,16 @@ function createWindow(): void {
   void window.loadFile(path.join(app.getAppPath(), 'dist', 'renderer', 'index.html'));
 }
 
-const RETRY = 60 * 60 * 1000;
-
-// The app's own engine becomes current: schedules and the skillarium command run it. They
-// need Node.js of their own; until it is there and starts, an older engine stays current.
-// This window works either way: the client in it is the app's.
+// The app's own engine becomes current, unless a newer one is installed: schedules and the
+// skillarium command run it. When its client cannot start here, the older one stays.
 async function useBundledEngine(): Promise<void> {
-  const bundled = path.join(process.resourcesPath, 'engine');
-  const deploy = async (mayDownload: boolean): Promise<boolean> => {
-    try { return await deployBundledEngine(new Terminal(), bundled, engineHome(), mayDownload); } catch (error) {
-      console.error(error);
-      return false;
-    }
-  };
-  const bringRuntime = async (): Promise<void> => {
-    if (!await deploy(true)) setTimeout(bringRuntime, RETRY).unref();
-  };
-  if (!await deploy(false)) void bringRuntime();
+  const { code, messages } = await callClient(carried, ['deploy-bundled']);
+  if (code !== 0) console.error(messages.join('\n'));
   const current = path.join(engineHome(), 'current');
-  engine = versionOf(current) === null ? bundled : current;
+  if (versionOf(current) !== null) engine = current;
 }
 
 void app.whenReady().then(async () => {
-  const carried = app.isPackaged ? path.join(process.resourcesPath, 'engine') : repositoryRoot;
-  useLockHelper(path.join(carried, 'client', 'dist', 'flock'));
-  // Chromium also knows proxy scripts of the system, which the client itself does not read.
-  useSystemProxy(async (url) => {
-    const [first = ''] = (await session.defaultSession.resolveProxy(url)).split(';');
-    const server = /^(PROXY|HTTPS)\s+(\S+)$/.exec(first.trim());
-    const address = server ? `${server[1] === 'HTTPS' ? 'https' : 'http'}://${server[2]}` : '';
-    return address ? { HTTP_PROXY: address, HTTPS_PROXY: address } : {};
-  });
   if (app.isPackaged) await useBundledEngine();
   createWindow();
   updates.start((state: UpdateState) => {

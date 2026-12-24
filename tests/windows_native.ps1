@@ -14,7 +14,7 @@ $consumer = Join-Path $testRoot 'client with spaces'
 $savedEnvironment = @{}
 foreach ($key in @('HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
                    'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL',
-                   'SKILLARIUM_TASK_NAME', 'SKILLARIUM_NODE', 'SKILLARIUM_LIBRARY')) {
+                   'SKILLARIUM_TASK_NAME', 'SKILLARIUM_LIBRARY')) {
     $savedEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
 }
 $installedTask = $false
@@ -45,7 +45,6 @@ try {
     $env:LOCALAPPDATA = Join-Path $testHome 'AppData/Local'
     $env:APPDATA = Join-Path $testHome 'AppData/Roaming'
     $env:SKILLARIUM_TASK_NAME = $scheduledName
-    $env:SKILLARIUM_NODE = (Get-Command node -CommandType Application)[0].Source
     $env:SKILLARIUM_LIBRARY = $null
     $env:GIT_CONFIG_GLOBAL = Join-Path $testRoot 'global.gitconfig'
     [IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, '')
@@ -53,7 +52,7 @@ try {
     $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'agent-skills-test'
     $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'test@example.invalid'
 
-    foreach ($relative in @('install.ps1', 'scripts/skillarium.ps1', 'scripts/sync-hidden.vbs', 'client/runtime.txt', 'client/dist/skillarium.cjs')) {
+    foreach ($relative in @('install.ps1', 'scripts/skillarium.ps1', 'scripts/sync-hidden.vbs', 'client/dist/skillarium.exe')) {
         $destination = Join-Path $engine $relative
         [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
         Copy-Item -LiteralPath (Join-Path $projectRoot $relative) -Destination $destination

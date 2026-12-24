@@ -1,9 +1,9 @@
 // What the window may ask of the main process (main/preload.ts), and the answers.
-import type { Answer, ConfiguredLibrary, ConflictReport, ConflictResolution, StatusReport } from '../../client/src/index.ts';
+import type { Answer, ConfiguredLibrary, ConflictReport, ConflictResolution, StatusReport } from './client.ts';
 import type { Invocation } from '../main/invocation.ts';
 import type { UpdateState } from '../main/updates.ts';
 
-export type { Answer, ConflictFile, ConflictReport, ConflictResolution, LibraryStatus } from '../../client/src/index.ts';
+export type { Answer, ConflictFile, ConflictReport, ConflictResolution, LibraryStatus } from './client.ts';
 export type { UpdateState } from '../main/updates.ts';
 
 /** Which libraries the app works with. */

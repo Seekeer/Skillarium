@@ -5,8 +5,7 @@ Serves  /releases/latest/download/<file>   (newest stable release)
         /api/releases                       (newest first, pre-releases included)
 Releases are built from the working tree with release/build_engine.py, so the
 tests run the engine as it is now; files of another engine (old_engine.files()) make
-an older release. Once 0.9.0 is published, later releases carry its latest.json. Faults cut a download short. Downloads can be continued (Range), and
-/node-dist/ stands in for nodejs.org, where these versions of Node.js do not exist.
+an older release. Faults cut a download short.
 """
 import contextlib
 import json
@@ -20,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'release'))
 import build_engine  # noqa: E402
-import client  # noqa: E402,F401  builds the client
+import client  # noqa: E402  builds the client
 import old_engine  # noqa: E402
 
 
@@ -49,7 +48,7 @@ def worktree_files():
                 if b'\0' not in data:
                     data = data.replace(b'\r\n', b'\n')
                 files.append((name, mode, data))
-    return files + build_engine.built_files()
+    return files + build_engine.clients([client.PROGRAM])
 
 
 class FakeReleases:
@@ -58,9 +57,7 @@ class FakeReleases:
         self.releases = []  # (version, prerelease), oldest first
         self.faults = {}
         self.requests = []
-        self.ranges = []  # (file, first byte asked for) of the Node.js archives
         self.files = worktree_files()
-        self.silence = threading.Event()
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler())
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -69,13 +66,11 @@ class FakeReleases:
         self.api_url = self.base + '/api'
 
     def stop(self):
-        self.silence.set()
         self.server.shutdown()
         self.server.server_close()
 
     def env(self):
-        return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url,
-                'SKILLARIUM_NODE_DIST': self.base + '/node-dist'}
+        return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url}
 
     def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False, files=None):
         out = self.folder / ('v' + version)
@@ -87,12 +82,10 @@ class FakeReleases:
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
         files = self.files if files is None else files
-        built = any(name == 'client/runtime.txt' for name, _, _ in files)
-        bridge = self.folder / f'v{old_engine.BRIDGE}' / 'latest.json'
-        latest = build_engine.last_without_node(bridge, self.releases_url + '/download') if built and bridge.is_file() else None
         # Engines before 1.0 had no built client to compare the format with.
-        with contextlib.nullcontext() if built else mock.patch.object(build_engine, 'supported_format', return_value=1):
-            feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files, latest=latest)
+        scripts = any(name == 'scripts/client.sh' for name, _, _ in files)
+        with mock.patch.object(build_engine, 'supported_format', return_value=1) if scripts else contextlib.nullcontext():
+            feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files)
         if version == old_engine.VERSION:
             (out / 'feed.json').unlink()  # it came with 0.9.0
         if corrupt_app:
@@ -147,25 +140,6 @@ class FakeReleases:
                     releases.faults['truncate'] -= 1
                     # The connection drops halfway through the archive.
                     return self.send(200, data[:len(data) // 2], declared=len(data))
-                if not name.startswith('node-v'):
-                    return self.send(200, data)
-                # Continued like on GitHub and nodejs.org.
-                asked = self.headers.get('Range')
-                first = int(asked.removeprefix('bytes=').rstrip('-')) if asked else 0
-                releases.ranges.append((name, first))
-                if first >= len(data):
-                    return self.send(416)
-                self.send_response(206 if asked else 200)
-                self.send_header('Content-Length', str(len(data) - first))
-                if asked:
-                    self.send_header('Content-Range', f'bytes {first}-{len(data) - 1}/{len(data)}')
-                self.end_headers()
-                stop = releases.faults.get('stop', len(data))  # the server falls silent after so many bytes
-                try:
-                    self.wfile.write(data[first:min(first + stop, len(data))])
-                    if first + stop < len(data):
-                        releases.silence.wait(120)
-                except OSError:
-                    pass  # the client gave up
+                self.send(200, data)
 
         return Handler

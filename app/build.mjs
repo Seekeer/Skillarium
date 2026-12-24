@@ -1,5 +1,4 @@
-// Bundles the main process and the preload script; the client (../client/src) goes into the
-// first one. The window is built by Vite.
+// Bundles the main process and the preload script. The window is built by Vite.
 import { build } from 'esbuild';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

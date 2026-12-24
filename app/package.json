@@ -11,7 +11,7 @@
   "type": "module",
   "main": "dist/main/main.cjs",
   "scripts": {
-    "client": "npm --prefix ../client run build",
+    "client": "node client.mjs",
     "build": "node build.mjs && vite build",
     "check": "tsc --noEmit",
     "start": "npm run client && npm run build && electron .",

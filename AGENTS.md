@@ -1,6 +1,6 @@
 # Skillarium
 
-Репозиторий движка: клиент (`client/`, TypeScript), сервер (`server/`,
+Репозиторий движка: клиент (`client/`, Rust), сервер (`server/`,
 Python), приложение (`app/`, Electron и React на TypeScript), шаблон библиотеки
 (`templates/library/`) и сборка выпусков (`release/`). Загрузочные скрипты
 выпуска и запуск клиента — `scripts/skillarium.*`, установка сервера —
@@ -27,32 +27,28 @@ Python), приложение (`app/`, Electron и React на TypeScript), ша�
 [review-skill-updates](client/skills/review-skill-updates/SKILL.md). Команды и
 границы автоматизации: [README.md](README.md), [server/README.md](server/README.md).
 
-`release/latest.json` — описание 0.9.0, как оно опубликовано: по нему все клиенты до 0.9.0
-приходят к версии, которая умеет принести Node.js. Не обновляй его вместе с версией.
-
 Без явной просьбы пользователя не выпускай движок (тег `v<версия>`), не
 выбирай и не меняй назначенный сервер, не меняй настройки хостинга `main`
 (проверяй их на отдельном тестовом репозитории) и не архивируй прежние
 репозитории. Ручные правки клиентских копий на станциях не затирай
 reset/clean: сравни с эталоном и перенеси нужное.
 
-Вся логика клиента — в `client/src`, один раз для Windows и Linux, без
-зависимостей во время работы; `npm run build` собирает её в
-`client/dist/skillarium.cjs` (в Git не хранится, в выпуск кладёт
-`release/build_engine.py`). Команду и расписания исполняет Node.js, закреплённый
-в `client/runtime.txt` (строки этого файла и раскладку `runtime/` читает и 0.9.0: не меняй
-их формат), приложение — свой главный процесс (`client/src/index.ts`).
-Поэтому код ядра асинхронный там, где ждёт Git или сеть, и не хранит состояния
-между вызовами. На компьютере пользователя нельзя рассчитывать ни на что, кроме
-Git: ни Node, ни Python, ни jq, ни flock. Решения и измерения —
-[.scratch/typescript-client/plan.md](.scratch/typescript-client/plan.md).
+Вся логика клиента — в `client/src`, один раз для Windows и Linux; `client/build.py`
+собирает её в одну программу в `client/dist` (в Git не хранится, в выпуск кладёт
+`release/build_engine.py`): `skillarium.exe`, на Linux статические `skillarium-x86_64` и
+`skillarium-aarch64`. Команда, расписания и приложение (`app/main/client.ts`) запускают
+именно её. Вызовы Windows API и libc — только в `os_windows.rs` и `os_unix.rs`, с тем же
+набором функций. Ошибка для человека — `fail!`, без паники: `panic = "abort"` не даёт
+убрать за собой. На компьютере пользователя нельзя рассчитывать ни на что, кроме
+Git: ни Python, ни curl, ни jq, ни flock. Решения и измерения —
+[.scratch/rust-client/plan.md](.scratch/rust-client/plan.md).
 
 `install.*`, `projects.*`, `scripts/setup-client.*`, `scripts/*.vbs` и
 `scripts/skillarium.*` — пути, по которым движок вызывают задачи Планировщика,
 таймеры systemd, сервер и приложение до 1.0. Не удаляй их и не добавляй в них
 логику: они только передают аргументы. `current` переключается на движок, только когда
-его Node.js на месте и запустился; запасного движка в этих файлах нет. Файлы состояния, блокировки, имена веток и
-трейлеры общие с клиентами до 1.0: откат и работа рядом проверяются в `tests/test_upgrade.py`
+его клиент запустился и назвал свою версию (`check_engine` в `client/src/engine.rs`);
+запасного движка в этих файлах нет. Файлы состояния, блокировки, имена веток и трейлеры общие с клиентами до 1.0: откат и работа рядом проверяются в `tests/test_upgrade.py`
 и `tests/test_mixed_clients.py`.
 
 Изменения кода и документации не попадают в автоматические клиентские коммиты —
@@ -61,7 +57,7 @@ Git: ни Node, ни Python, ни jq, ни flock. Решения и измере
 Единственное исключение — серверные команды в старой раскладке, где движок 0.2.x
 лежит внутри библиотеки. Формат
 библиотеки (`format` в `agent-skills.json`) поднимается только вместе с
-`SUPPORTED_FORMAT` в `client/src/library.ts` и `server/hosting.py`. План распространения:
+`SUPPORTED_FORMAT` в `client/src/library.rs` и `server/hosting.py`. План распространения:
 [.scratch/skillarium-distribution/plan.md](.scratch/skillarium-distribution/plan.md).
 
 Клиент может быть подключён к нескольким библиотекам (`libraries` в конфиге,

@@ -47,7 +47,7 @@ if (-not $NoBuild) {
     # The engine keeps the version of package.json (build_engine.py checks it); -Version
     # changes only what the app reports to its updater.
     $packageVersion = (Get-Content -Raw -LiteralPath (Join-Path $app 'package.json') | ConvertFrom-Json).version
-    & npm --prefix (Join-Path $root 'client') run build
+    & python (Join-Path $root 'client\build.py')
     if ($LASTEXITCODE) { throw 'Building the client failed.' }
     & python (Join-Path $root 'release\build_engine.py') --version $packageVersion --stage (Join-Path $app 'build\engine')
     if ($LASTEXITCODE) { throw 'Staging the engine failed.' }

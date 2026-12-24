@@ -8,3 +8,4 @@ dist/
 app/dist-app/
 app/build/
 node_modules/
+target/

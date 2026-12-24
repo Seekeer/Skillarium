@@ -1,16 +1,16 @@
 # Проверки
 
 ```bash
-npm ci --prefix client
 python3 tests/parallel.py                      # все тесты, по процессу на тест
 python3 tests/parallel.py test_sync test_add   # часть
-npm run check --prefix client && npm test --prefix client   # типы и правила без репозитория
+(cd client && cargo clippy --all-targets && cargo test)   # правила без репозитория
 ```
 
 `python3 -m unittest discover -s tests -v` запускает то же по очереди. Тестам нужны
-Git, Python 3.9+ и Node.js 24; клиент перед запуском собирается сам, если исходники
-новее (`tests/client.py`). Все запуски берут этот Node.js через `SKILLARIUM_NODE`,
-поэтому среду никто не скачивает; её загрузку проверяет `test_upgrade.py`.
+Git, Python 3.9+ и Rust с компоновщиком системы (`client/build.py`); клиент перед
+запуском собирается сам, если исходники новее (`tests/client.py`). Для быстрой
+сборки: `CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`. Не меняйте
+исходники, пока тесты идут: каждый тест начнёт новую сборку.
 
 Все Git-каталоги, bare remote, внешние источники, HOME и кеши создаются во
 временных директориях; глобальная и системная конфигурация Git отключены.
@@ -47,9 +47,8 @@ bare remote. Управляемые сбои: потерянный ответ н
   расхождений с зарегистрированным.
 - `test_upgrade.py` — настоящие движки 0.2.3 и 0.9.0 (`fixtures/skillarium-engine-*.zip`)
   обновляют себя по расписанию до текущего, который работает с прежним состоянием;
-  откат на 0.9.0 и снова вперёд; компьютер, долго бывший выключенным; Node.js нет, он
-  испорчен, не запускается или не выпускается для системы — и под 0.9.0, и под текущим
-  клиентом; убитые загрузки продолжаются и не копят файлов; первая установка с нуля;
+  откат и снова вперёд; компьютер, долго бывший выключенным; канал beta; клиент выпуска не
+  запускается, его нет для системы, его удалил антивирус; первая установка с нуля;
   приложение до 1.0 с новым движком. Нужен старый клиент: PowerShell или Bash с jq, flock, curl.
 - `test_mixed_clients.py` — клиент 0.2.3 и текущий с одной библиотекой одновременно:
   на разных машинах, на одной машине и на одном клоне (общая блокировка).
@@ -81,10 +80,10 @@ bare remote. Управляемые сбои: потерянный ответ н
   перевод таймера на `current`.
 - `test_library_migration.py` — `release/migrate_library.py`: движок уходит
   одним коммитом, данные и свои папки остаются, проверка PR его принимает.
-- `test_release.py` — выпуск: детерминированные архивы, `feed.json`, `latest.json` от
-  0.9.0 (без него или с чужим сборка отказывает), загрузочные скрипты.
+- `test_release.py` — выпуск: детерминированные архивы, каждый с клиентами своей системы,
+  `feed.json` и `latest.json`, загрузочные скрипты; без клиента любой из систем сборка отказывает.
 
-Приложение: `npm test` в `app/` (сначала `npm ci` в `client/` и `app/`) — типы,
+Приложение: `npm test` в `app/` (сначала `npm ci`) — типы,
 юнит-тесты (`tests/unit`, `node --test`) и Playwright-тесты интерфейса, в том числе
 экрана первого запуска. `npm run test:packaged` проверяет распакованную сборку
 (`npx electron-builder --dir` после `release/build_engine.py --stage`): раскладку
@@ -115,7 +114,7 @@ CI движка — GitHub Actions (`.github/workflows/tests.yml`, `windows-late
 свой runner не нужен. Ниже — как запускать то же на собственном Windows
 runner Gitea: в `.gitea/workflows/tests.yml` библиотеки со встроенным движком
 есть Windows job. Нужен Gitea Actions runner
-на Windows с меткой `windows-latest:host`, Git, Python 3.9+ и Node.js 24 в PATH, Windows
+на Windows с меткой `windows-latest:host`, Git, Python 3.9+ и Rust в PATH, Windows
 PowerShell 5.1, Windows Script Host с VBScript и доступной службой Task
 Scheduler; для задачи с Interactive logon type — вошедший пользователь runner.
 Без такого runner job остаётся в очереди. Используйте отдельную одноразовую
@@ -133,7 +132,7 @@ powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File tests/ve
 пробелами, проверяет настоящие NTFS junction, регистрацию задачи с уникальным
 именем `AgentSkills-Test-*` (существующая задача пользователя не трогается),
 её параметры, сохранение чужой папки и Uninstall. `verify-windows.ps1`
-проверяет скрытую консоль (через PowerShell и сразу в Node.js), коды завершения,
+проверяет скрытую консоль, коды завершения,
 миграцию старой задачи с сохранением расписания/учётной записи/настроек и
 настоящий запуск Планировщиком. Временные файлы и задачи удаляются в `finally`.
 
@@ -149,7 +148,7 @@ above, with the native Windows scripts for junctions and Task Scheduler; the
 desktop app is verified with `npm test` and, as released, with
 `app/scripts/verify-packaged.ps1` in a throwaway profile (see above). No
 application URL, test identity, or database is required. Linux verification can
-also run in an isolated container with Git, Python, Node.js and Bash (jq, curl and
+also run in an isolated container with Git, Python, Rust and Bash (jq, curl and
 flock only for the tests that start the client of 0.2.3), using a temporary copy of the repository rather than the installed client.
 
 Issues live on GitHub (`Seekeer/Skillarium`); never store tokens in this

@@ -4,21 +4,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { configuredEntries } from '../../../client/src/index.ts';
-import { connectedLibraries, locate } from '../../main/libraries.ts';
+import { connectedLibraries } from '../../main/client.ts';
+import { locate } from '../../main/libraries.ts';
 
 const library = (name: string, folder: string) => ({ name, path: folder, url: '' });
 
-test('the connected libraries come from "libraries", or from the legacy "library"', () => {
-  assert.deepStrictEqual(configuredEntries({ libraries: [{ name: 'team', path: '/t', url: 'https://g/o/t.git' }, { path: '' }, { name: 'me', path: '/m' }] }),
-    [{ name: 'team', path: '/t', url: 'https://g/o/t.git' }, { name: 'me', path: '/m', url: '' }]);
-  assert.deepStrictEqual(configuredEntries({ library: '/old' }), [{ name: '', path: '/old', url: '' }]);
-  // The list wins over the legacy key that newer engines keep for older apps.
-  assert.deepStrictEqual(configuredEntries({ library: '/t', libraries: [{ name: 'team', path: '/t' }] }).map((item) => item.path), ['/t']);
-  assert.deepStrictEqual(configuredEntries({}), []);
-});
-
-test('a configuration that cannot be read leaves the app without libraries, not without a window', (t) => {
+test('the connected libraries come from "libraries", or from the legacy "library"; the app starts without them', (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skillarium-config-'));
   const saved = { APPDATA: process.env.APPDATA, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
   t.after(() => {
@@ -29,11 +20,17 @@ test('a configuration that cannot be read leaves the app without libraries, not 
   assert.deepStrictEqual(connectedLibraries(), []);
   const folder = path.join(home, process.platform === 'win32' ? 'Skillarium' : 'skillarium');
   fs.mkdirSync(folder);
+  const read = (text: string) => {
+    fs.writeFileSync(path.join(folder, 'config.json'), text);
+    return connectedLibraries();
+  };
+  assert.deepStrictEqual(read(JSON.stringify({ libraries: [{ name: 'team', path: '/t', url: 'https://g/o/t.git' }, { path: '' }, null, { name: 'me', path: '/m' }] })),
+    [{ name: 'team', path: '/t', url: 'https://g/o/t.git' }, { name: 'me', path: '/m', url: '' }]);
   // A byte order mark, as Windows tools leave it.
-  fs.writeFileSync(path.join(folder, 'config.json'), '\uFEFF{"library": "/old"}');
-  assert.deepStrictEqual(connectedLibraries(), [library('', '/old')]);
-  fs.writeFileSync(path.join(folder, 'config.json'), '{"libraries": [');
-  assert.deepStrictEqual(connectedLibraries(), []);
+  assert.deepStrictEqual(read('\uFEFF{"library": "/old"}'), [library('', '/old')]);
+  // The list wins over the legacy key that newer engines keep for older apps.
+  assert.deepStrictEqual(read('{"library": "/t", "libraries": [{"name": "team", "path": "/t"}]}'), [library('team', '/t')]);
+  for (const text of ['{}', 'null', '{"libraries": [', '{"libraries": []}']) assert.deepStrictEqual(read(text), [], text);
 });
 
 test('the client starts from the override or the first reachable connected library', () => {

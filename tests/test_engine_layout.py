@@ -237,9 +237,7 @@ class AdapterTests(unittest.TestCase):
         self.engine = client.copy_engine(self.root / "O'Neil engine")
         self.received = self.root / 'received.json'
         # In place of the client: writes down what it was given.
-        (self.engine / 'client' / 'dist' / 'skillarium.cjs').write_text(
-            'const passed = process.env.SKILLARIUM_ARGUMENTS;\n'
-            'require("node:fs").writeFileSync(process.env.RECEIVED, passed ?? JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 7;\n', encoding='utf-8')
+        client.stand_in(self.engine)
         self.env = dict(os.environ, RECEIVED=str(self.received), SKILLARIUM_HOME=str(self.root / 'home'))
 
     def assert_received(self, command, expected):

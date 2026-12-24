@@ -14,6 +14,7 @@ import subprocess
 import tempfile
 import unittest
 
+import client
 from fake_releases import FakeReleases
 from fixture import HAS_BASH_CLIENT, POWERSHELL, PWSH, ROOT, TEST_TASK
 import old_engine
@@ -53,7 +54,7 @@ class EngineInstall:
         output = self.run_skillarium('install')
         self.assertIn('INSTALLED: Skillarium 0.1.0', output)
         self.assertEqual(self.version(), '0.1.0')
-        self.assertTrue((self.home / 'current' / 'client' / 'dist' / 'skillarium.cjs').is_file())
+        self.assertTrue((self.home / 'current' / client.PROGRAM).is_file())
         self.assertTrue(self.command.is_file())
         self.assertIn('Up to date: Skillarium 0.1.0', self.run_skillarium('self-update'))
         self.releases.publish('0.2.0')
@@ -262,10 +263,10 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         """The published script, run from memory in program, hands its arguments to the installed engine."""
         self.home = self.root / "O'Neil’s $HOME; engine"
         engine = self.home / 'current'
-        for folder in ('scripts', 'client/dist'):
-            (engine / folder).mkdir(parents=True)
+        (engine / 'scripts').mkdir(parents=True)
+        (engine / 'scripts' / 'client.ps1').write_text('', encoding='utf-8')
         (engine / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
-        # Before 1.0 an engine is PowerShell; it stays where Node.js cannot run, so the script goes on meeting it.
+        # Before 1.0 an engine is PowerShell; the script of a pre-release meets it.
         # Like that engine, this one hands the rest to a script that binds its parameters by name.
         (engine / 'scripts' / 'skillarium.ps1').write_text("""
 if ($env:SKILLARIUM_ARGUMENTS) { 'left behind' }
@@ -298,8 +299,7 @@ $bound = [ordered]@{ Library = $Library; Path = $Path; Name = $Name; NoApp = [bo
                   '-Name x', '-Name\nexit 9', 'line\nexit 9', '#', '(1)', '{1}']
         for kind in ('before 1.0', 'new'):
             if kind == 'new':
-                (engine / 'client' / 'dist' / 'skillarium.cjs').write_text(
-                    'console.log(Buffer.from(process.env.SKILLARIUM_ARGUMENTS).toString("base64"));\nprocess.exitCode = 7;\n', encoding='utf-8')
+                client.stand_in(engine)
             for arguments in ([], ['status'], ['add', *values, '-Library', 'x']):
                 with self.subTest(engine=kind, arguments=len(arguments)):
                     self.assertEqual(run(*arguments), arguments)

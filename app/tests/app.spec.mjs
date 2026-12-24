@@ -1,5 +1,5 @@
-// UI checks of the "Projects" section: the real Electron app with the client inside works
-// on a temporary library, projects and profile.
+// UI checks of the "Projects" section: the real Electron app and the built client work on a
+// temporary library, projects and profile.
 import { test, expect, _electron as electron } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repo = path.resolve(appDir, '..');
 const windows = process.platform === 'win32';
+const client = path.join(repo, 'client', 'dist', windows ? 'skillarium.exe' : `skillarium-${os.machine()}`);
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
 const SHARED = 'shared-skill';
 const OTHER = 'other-skill';
@@ -68,8 +69,7 @@ function makeFixture() {
   const library = path.join(root, 'library with spaces');
   git(root, env, 'clone', remote, library);
   // The first background run installs the default global links.
-  run(process.execPath, [path.join(repo, 'client', 'dist', 'skillarium.cjs'), 'legacy-install', '--library', library, '--link-only'],
-    env, library);
+  run(client, ['legacy-install', '--library', library, '--link-only'], env, library);
   const project = (name) => {
     const folder = path.join(root, name);
     fs.mkdirSync(folder);

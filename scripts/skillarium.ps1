@@ -2,80 +2,20 @@
 #
 #   & ([scriptblock]::Create((irm https://github.com/Seekeer/Skillarium/releases/latest/download/skillarium.ps1))) client -Library <url>
 #
-# As a file of an engine it hands its arguments to client\dist\skillarium.cjs under the
-# Node.js that engine is pinned to (client\runtime.txt). Only the first installation finds no
-# Node.js and downloads it here; an update brings the next one before it switches
-# (ensureRuntime in client\src\engine.ts, which also describes the files in runtime\).
-# Run from memory it uses the installed engine, or the newest release.
-# Everything else is in client\src. Windows PowerShell 5.1; keep this file ASCII.
+# As a file of an engine it hands its arguments to client\dist\skillarium.exe. On its own,
+# from memory or downloaded, it uses the installed engine, or the newest release. Everything
+# else is in client\src. Windows PowerShell 5.1; keep this file ASCII.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar slows downloads down tenfold
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $arguments = [string[]]@($args)
 $releases = if ($env:SKILLARIUM_RELEASES) { $env:SKILLARIUM_RELEASES } else { 'https://github.com/Seekeer/Skillarium/releases' }
-$engine = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { $null }
+$engine = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot }
+if ($engine -and -not (Test-Path -LiteralPath (Join-Path $engine 'install.ps1'))) { $engine = $null }
 $root = if ($env:SKILLARIUM_HOME) { $env:SKILLARIUM_HOME }
     elseif ($engine -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $engine) 'versions'))) { Split-Path -Parent $engine }
     else { Join-Path $env:LOCALAPPDATA 'Skillarium' }
-
-function Get-VerifiedFile {
-    param([string[]]$Urls, [string]$File, [Security.Cryptography.HashAlgorithm]$Algorithm, [string]$Hash)
-    for ($i = 0; $i -lt $Urls.Count; $i++) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $Urls[$i] -OutFile $File; break }
-        catch { if ($i -eq $Urls.Count - 1) { throw "Cannot download $($Urls[$i]): $($_.Exception.Message)" } }
-    }
-    # Not Get-FileHash: started from PowerShell 7, Windows PowerShell inherits its module path and loses that command.
-    $digest = [BitConverter]::ToString($Algorithm.ComputeHash([IO.File]::ReadAllBytes($File))).Replace('-', '')
-    if ($digest -ne $Hash) { throw "Checksum mismatch for $($Urls[0]); nothing changed." }
-}
-
-# The Node.js of an engine: from the release the engine came from, else from nodejs.org.
-function Get-Node {
-    param([string]$Engine)
-    if ($env:SKILLARIUM_NODE) { return $env:SKILLARIUM_NODE }
-    $pins = @{}
-    foreach ($line in [IO.File]::ReadAllLines((Join-Path $Engine 'client\runtime.txt'))) {
-        $name, $value = $line.Split(' ')
-        $pins[$name] = $value
-    }
-    $version = 'v' + $pins['node']
-    $folder = Join-Path $root "runtime\node-$version"
-    $node = Join-Path $folder 'node.exe'
-    if (Test-Path -LiteralPath $node -PathType Leaf) { return $node }
-    $archive = "node-$version-win-x64.zip"
-    [Console]::Error.WriteLine("Downloading $archive (once per Node.js version)...")
-    $site = if ($env:SKILLARIUM_NODE_DIST) { $env:SKILLARIUM_NODE_DIST } else { 'https://nodejs.org/dist' }
-    $urls = @("$site/$version/$archive")
-    $release = Join-Path $Engine 'VERSION'
-    if (Test-Path -LiteralPath $release) { $urls = @("$releases/download/v$([IO.File]::ReadAllText($release).Trim())/$archive") + $urls }
-    $incoming = Join-Path $root 'runtime\.incoming'
-    [IO.Directory]::CreateDirectory($root) | Out-Null
-    try { $lock = [IO.File]::Open((Join-Path $root '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
-    catch { throw 'Another Skillarium update is running.' }
-    try {
-        # Left by a run that was killed.
-        if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
-        [IO.Directory]::CreateDirectory((Join-Path $incoming 'node')) | Out-Null
-        $file = Join-Path $incoming $archive
-        Get-VerifiedFile -Urls $urls -File $file -Algorithm ([Security.Cryptography.SHA256]::Create()) -Hash $pins['win-x64.zip']
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        $zip = [IO.Compression.ZipFile]::OpenRead($file)
-        try {
-            foreach ($name in @('node.exe', 'LICENSE')) {
-                $entry = $zip.GetEntry("node-$version-win-x64/$name")
-                [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $incoming "node\$name"))
-            }
-        } finally { $zip.Dispose() }
-        $answer = try { & (Join-Path $incoming 'node\node.exe') --version } catch { $_.Exception.Message }
-        if ($answer -ne $version) { throw "Node.js $version does not start on this computer: $answer" }
-        [IO.Directory]::Move((Join-Path $incoming 'node'), $folder)
-    } finally {
-        if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
-        $lock.Dispose()
-    }
-    return $node
-}
 
 # The newest release, unpacked into a temporary folder: it only installs the real one.
 function Get-BootstrapEngine {
@@ -88,7 +28,11 @@ function Get-BootstrapEngine {
     if (-not $entry -or [string]$entry.sha512 -notmatch '^[0-9a-f]{128}$') { throw "Invalid release feed: $url" }
     [IO.Directory]::CreateDirectory($Folder) | Out-Null
     $archive = Join-Path $Folder 'engine.zip'
-    Get-VerifiedFile -Urls @([string]$entry.url) -File $archive -Algorithm ([Security.Cryptography.SHA512]::Create()) -Hash ([string]$entry.sha512)
+    try { Invoke-WebRequest -UseBasicParsing -Uri $entry.url -OutFile $archive }
+    catch { throw "Cannot download $($entry.url): $($_.Exception.Message)" }
+    # Not Get-FileHash: started from PowerShell 7, Windows PowerShell inherits its module path and loses that command.
+    $digest = [BitConverter]::ToString([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes($archive))).Replace('-', '')
+    if ($digest -ne $entry.sha512) { throw "Checksum mismatch for $($entry.url); nothing changed." }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, (Join-Path $Folder 'engine'))
     return (Join-Path $Folder 'engine')
@@ -116,21 +60,32 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
     Write-Host "Added $Folder to the user PATH; new terminals find skillarium."
 }
 
+# A client of its own, or the scripts of an engine before 1.0.
+function Test-Engine {
+    param([string]$Folder)
+    return (Test-Path -LiteralPath (Join-Path $Folder $client)) -or (Test-Path -LiteralPath (Join-Path $Folder 'scripts\client.ps1'))
+}
+
 $code = 0
 $temporary = $null
-$client = 'client\dist\skillarium.cjs'
+$client = 'client\dist\skillarium.exe'
 $current = Join-Path $root 'current'
 $installed = Test-Path -LiteralPath (Join-Path $current 'VERSION')
 try {
-    if (-not $engine -or -not (Test-Path -LiteralPath (Join-Path $engine $client))) { $engine = $current }
-    if (-not $installed -and -not (Test-Path -LiteralPath (Join-Path $engine $client))) {
+    if ($engine) {
+        if (-not (Test-Engine $engine)) {
+            throw "The client of Skillarium is missing: $(Join-Path $engine $client). An antivirus may have removed it. Allow it there and install Skillarium again."
+        }
+    } elseif ($installed -and (Test-Engine $current)) {
+        $engine = $current
+    } else {
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ('skillarium-' + [Guid]::NewGuid().ToString('N'))
         $engine = Get-BootstrapEngine $temporary
     }
     # In a variable: each PowerShell breaks quotes, empty arguments and trailing backslashes of programs in its own way.
     if (Test-Path -LiteralPath (Join-Path $engine $client)) {
-        $program = Get-Node $engine
-        $start = @(Join-Path $engine $client)
+        $program = Join-Path $engine $client
+        $start = @()
         $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
     } else {
         # An engine before 1.0 is PowerShell itself: names of parameters go to it as names, all the rest as literals.

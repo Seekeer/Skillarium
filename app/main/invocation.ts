@@ -1,8 +1,10 @@
 // How an agent may start a skill, read from the frontmatter of its SKILL.md.
 import fs from 'node:fs';
 import path from 'node:path';
-import { SKILL_NAME, type StatusReport } from '../../client/src/index.ts';
 import type { Status } from '../shared/api.ts';
+import type { StatusReport } from '../shared/client.ts';
+
+export const SKILL_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /**
  * "manual" — only the user's /name (disable-model-invocation: true),
