@@ -233,7 +233,7 @@ read_feed() {
         folder="$releases/latest/download"
     fi
     # feed.json describes its own release. Since engines need Node.js, latest.json names the
-    # last release without it, for the clients that cannot bring one; before 0.2.4 it is alone.
+    # last release without it, for the clients that cannot bring one; before 0.9.0 it is alone.
     url="$folder/feed.json"
     document=$(curl -sSL --retry 2 -w '\n%{http_code}' "$url") || die "cannot read $url"
     status=${document##*$'\n'}

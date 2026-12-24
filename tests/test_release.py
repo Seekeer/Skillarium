@@ -56,13 +56,13 @@ class ReleaseTests(unittest.TestCase):
         files = [*build_engine.engine_files(), ('client/runtime.txt', 0o644, b'node 99.0.0\n')]
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / 'out'
-            for latest in (None, b'{"version": "0.3.0"}'):
-                with self.assertRaisesRegex(SystemExit, 'must go on naming 0.2.4'):
-                    build_engine.build('0.3.0', out, files=files, latest=latest)
+            for latest in (None, b'{"version": "1.0.0"}'):
+                with self.assertRaisesRegex(SystemExit, 'must go on naming 0.9.0'):
+                    build_engine.build('1.0.0', out, files=files, latest=latest)
                 self.assertFalse(out.exists())
-            build_engine.build('0.3.0', out, files=files, latest=b'{"version": "0.2.4"}')
-            self.assertEqual((out / 'latest.json').read_bytes(), b'{"version": "0.2.4"}')
-            self.assertEqual(json.loads((out / 'feed.json').read_text(encoding='utf-8'))['version'], '0.3.0')
+            build_engine.build('1.0.0', out, files=files, latest=b'{"version": "0.9.0"}')
+            self.assertEqual((out / 'latest.json').read_bytes(), b'{"version": "0.9.0"}')
+            self.assertEqual(json.loads((out / 'feed.json').read_text(encoding='utf-8'))['version'], '1.0.0')
 
     def test_version_must_match_the_app(self):
         with tempfile.TemporaryDirectory() as out:

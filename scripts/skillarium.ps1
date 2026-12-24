@@ -155,7 +155,7 @@ function Read-Feed {
         $folder = "$releases/latest/download"
     }
     # feed.json describes its own release. Since engines need Node.js, latest.json names the
-    # last release without it, for the clients that cannot bring one; before 0.2.4 it is alone.
+    # last release without it, for the clients that cannot bring one; before 0.9.0 it is alone.
     $url = "$folder/feed.json"
     try { $content = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content } catch [Net.WebException] {
         if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw }

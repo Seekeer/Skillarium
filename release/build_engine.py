@@ -7,9 +7,9 @@ The engine is the tracked files under ENGINE_PATHS at HEAD. Output (in --out):
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
   latest.json                         (feed read by `skillarium self-update` up to 0.2.3)
-  feed.json                           (the same feed, read since 0.2.4: later releases need a
+  feed.json                           (the same feed, read since 0.9.0: later releases need a
                                       Node.js that 0.2.3 cannot bring, so their latest.json
-                                      goes on naming 0.2.4 and only feed.json names them)
+                                      goes on naming 0.9.0 and only feed.json names them)
 App installers built before (--app) are listed in the feed as well.
 
 Archives have no top-level folder: the installer unpacks them into
@@ -125,7 +125,7 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=N
                    [('VERSION', 0o644, (version + '\n').encode())])
     if any(name == 'client/runtime.txt' for name, _, _ in files) and (latest is None or json.loads(latest)['version'] == version):
         # 0.2.3 would switch to it without its Node.js and never recover.
-        raise SystemExit(f'The engine {version} needs Node.js: its latest.json must go on naming 0.2.4')
+        raise SystemExit(f'The engine {version} needs Node.js: its latest.json must go on naming 0.9.0')
     out.mkdir(parents=True, exist_ok=True)
     base = f'skillarium-engine-{version}'
     archives = {'linux': out / f'{base}.tar.gz', 'windows': out / f'{base}.zip'}
