@@ -1,9 +1,10 @@
 """Runs the tests in several processes at once and prints only what failed.
 
-    python tests/parallel.py [-j 4] [test_sync test_server.ServerTests ...]
+    python tests/parallel.py [-j 4] [--part 1/2] [test_sync test_server.ServerTests ...]
 
 Every test has its own temporary folders, ports and task names, so tests do not affect each
-other: each one is a job of its own. Without names all test modules run.
+other: each one is a job of its own. Without names all test modules run; --part takes every
+n-th test, so several machines can share them.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -41,6 +42,7 @@ def run(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 4)
+    parser.add_argument('--part', default='1/1')
     parser.add_argument('names', nargs='*')
     args = parser.parse_args()
     start = time.monotonic()
@@ -59,6 +61,8 @@ def main():
             skipped += 1
         else:
             names.append(case.id())
+    part, parts = map(int, args.part.split('/'))
+    names = names[part - 1::parts]
     with ThreadPoolExecutor(args.jobs) as pool:
         results = list(pool.map(run, names))
     failed = [item for item in results if item[1].returncode]

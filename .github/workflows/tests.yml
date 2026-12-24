@@ -41,6 +41,11 @@ jobs:
           python3 tests/parallel.py
 
   windows:
+    # Git starts slowly here: two machines share the tests.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -65,12 +70,14 @@ jobs:
         # Not pwsh: the engine 0.2.3 of the update tests loses commands under its module path.
         shell: powershell
         run: |
-          python tests/parallel.py
+          python tests/parallel.py --part ${{ matrix.part }}/2
           exit $LASTEXITCODE
       - name: Native junctions and Task Scheduler
+        if: matrix.part == 1
         shell: powershell
         run: ./tests/windows_native.ps1
       - name: Hidden console and actual scheduled execution
+        if: matrix.part == 1
         shell: powershell
         run: ./tests/verify-windows.ps1
 
