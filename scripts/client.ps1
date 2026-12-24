@@ -26,7 +26,9 @@ function Get-LibraryNames {
     $root = Join-Path $repo 'skills'
     if (Test-Path -LiteralPath $root) {
         foreach ($item in Get-ChildItem -LiteralPath $root -Directory -Force) {
-            if ($item.Name -cmatch '^[a-z0-9]+(-[a-z0-9]+)*$') { [void]$names.Add($item.Name) }
+            # A folder without SKILL.md is what ignored files leave of a skill the library dropped.
+            if ($item.Name -cmatch '^[a-z0-9]+(-[a-z0-9]+)*$' -and
+                (Test-Path -LiteralPath (Join-Path $item.FullName 'SKILL.md') -PathType Leaf)) { [void]$names.Add($item.Name) }
         }
     }
     return @($names)
@@ -213,9 +215,32 @@ function Migrate-LegacyLinks {
     }
 }
 
+# Adds a line to an exclude file of Git unless it is there; $true when it was added.
+function Add-ExcludeLine {
+    param([string]$File, [string]$Line)
+    $text = ''
+    if ([IO.File]::Exists($File)) {
+        $text = [IO.File]::ReadAllText($File)
+        if (@($text -split "`n" | ForEach-Object { $_.TrimEnd("`r") }) -ccontains $Line) { return $false }
+    }
+    $prefix = ''
+    if ($text -and -not $text.EndsWith("`n")) { $prefix = "`n" }
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $File)) | Out-Null
+    [IO.File]::AppendAllText($File, "$prefix$Line`n", (New-Object Text.UTF8Encoding($false)))
+    return $true
+}
+
+# Agents run the scripts of a skill through its link, and Python leaves its cache next to
+# them: this clone ignores it, so it never reaches the library and the other machines.
+function Hide-GeneratedFiles {
+    $file = [string](Invoke-Git -GitArgs @('rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'))
+    foreach ($line in @('__pycache__/', '*.pyc')) { Add-ExcludeLine -File $file -Line $line | Out-Null }
+}
+
 # Any valid edit of a skill folder, including a new own skill, is published.
 function Publish-LocalChanges {
     Get-Registry | Out-Null
+    Hide-GeneratedFiles
     if (@(Invoke-Git -GitArgs @('diff', '--cached', '--name-only')).Count) { throw 'Staged changes preserved.' }
     $status = (Invoke-Git -GitArgs @('-c', 'status.renames=false', 'status', '--porcelain', '--untracked-files=all', '-z')) -join "`n"
     if (-not $status) { return }

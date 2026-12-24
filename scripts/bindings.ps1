@@ -285,16 +285,7 @@ function Get-ExcludeLocation {
 
 function Add-Exclude {
     param([string]$File, [string]$Line)
-    if (-not $File) { return }
-    $text = ''
-    if ([IO.File]::Exists($File)) {
-        $text = [IO.File]::ReadAllText($File)
-        if (@($text -split "`n" | ForEach-Object { $_.TrimEnd("`r") }) -ccontains $Line) { return }
-    }
-    $prefix = ''
-    if ($text -and -not $text.EndsWith("`n")) { $prefix = "`n" }
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $File)) | Out-Null
-    [IO.File]::AppendAllText($File, "$prefix$Line`n", $utf8)
+    if (-not $File -or -not (Add-ExcludeLine -File $File -Line $Line)) { return }
     $owned = @()
     if ($script:state.excludes.ContainsKey($File)) { $owned = @($script:state.excludes[$File]) }
     if ($owned -cnotcontains $Line) { $script:state.excludes[$File] = @($owned + $Line) }

@@ -19,7 +19,8 @@ library_names() {
         for folder in "$repo"/skills/*/; do
             [[ -d "$folder" ]] || continue
             name=${folder%/}; name=${name##*/}
-            [[ "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]] && printf '%s\n' "$name"
+            # A folder without SKILL.md is what ignored files leave of a skill the library dropped.
+            if [[ "$name" =~ ^[a-z0-9]+(-[a-z0-9]+)*$ && -f "$folder/SKILL.md" ]]; then printf '%s\n' "$name"; fi
         done
     } | LC_ALL=C sort -u
 }
@@ -184,12 +185,34 @@ migrate_legacy_links() {
     done < <(skill_names)
 }
 
+has_exclude_line() {
+    [[ -f "$1" ]] && grep -qxF -- "$2" "$1"
+}
+
+# Adds line $2 to an exclude file of Git ($1).
+add_exclude_line() {
+    mkdir -p -- "${1%/*}" || return 1
+    if [[ -s "$1" && -n $(tail -c 1 -- "$1") ]]; then printf '\n' >>"$1" || return 1; fi
+    printf '%s\n' "$2" >>"$1"
+}
+
+# Agents run the scripts of a skill through its link, and Python leaves its cache next to
+# them: this clone ignores it, so it never reaches the library and the other machines.
+hide_generated_files() {
+    local file line
+    file=$(git -C "$repo" rev-parse --path-format=absolute --git-path info/exclude) || return 1
+    for line in '__pycache__/' '*.pyc'; do
+        has_exclude_line "$file" "$line" || add_exclude_line "$file" "$line" || return 1
+    done
+}
+
 # Any valid edit of a skill folder, including a new own skill, is published.
 publish_local_changes() {
     local row path name
     local -a paths=()
     local -A checked=()
     skill_names >/dev/null || return 1
+    hide_generated_files || return 1
     # A manually staged change belongs to the user, not this automatic commit.
     [[ -z $(git -C "$repo" diff --cached --name-only) ]] || { echo 'Staged changes preserved.' >&2; return 1; }
     while IFS= read -r -d '' row; do
