@@ -127,21 +127,20 @@ try {
         $temporary = Join-Path ([IO.Path]::GetTempPath()) ('skillarium-' + [Guid]::NewGuid().ToString('N'))
         $engine = Get-BootstrapEngine $temporary
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $engine $client))) {
-        # An engine before 1.0 is PowerShell itself. PowerShell 5.1 drops empty arguments of programs and
-        # escapes neither quotes nor a trailing backslash: -Path "C:\My Skills\" would swallow the rest.
-        $passed = @($arguments | ForEach-Object {
-            if ($_) { $_ -replace '(\\*)"', '$1$1\"' -replace '(?<=\s.*)\\+$', '$0$0' } else { '""' } })
-        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass `
-            -File (Join-Path $engine 'scripts\skillarium.ps1') @passed
-        $code = $LASTEXITCODE
-    } else {
-        $node = Get-Node $engine
-        # PowerShell 5.1 breaks quotes and trailing backslashes of arguments of programs.
-        $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
-        try { & $node (Join-Path $engine $client) } finally { Remove-Item Env:SKILLARIUM_ARGUMENTS -ErrorAction SilentlyContinue }
-        $code = $LASTEXITCODE
-    }
+    $isScript = -not (Test-Path -LiteralPath (Join-Path $engine $client))
+    if (-not $isScript) { $node = Get-Node $engine }
+    # Each PowerShell breaks quotes, empty arguments and trailing backslashes of programs in its own way; JSON arrives as it is.
+    $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
+    try {
+        if ($isScript) {
+            # An engine before 1.0 is PowerShell itself.
+            $script = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent((Join-Path $engine 'scripts\skillarium.ps1'))
+            & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass -Command (
+                '$passed = ConvertFrom-Json $env:SKILLARIUM_ARGUMENTS; Remove-Item Env:SKILLARIUM_ARGUMENTS; ' +
+                "& '$script' @passed; exit `$LASTEXITCODE")
+        } else { & $node (Join-Path $engine $client) }
+    } finally { Remove-Item Env:SKILLARIUM_ARGUMENTS -ErrorAction SilentlyContinue }
+    $code = $LASTEXITCODE
     # A custom SKILLARIUM_HOME (tests, portable setups) leaves the user PATH alone.
     if (-not $env:SKILLARIUM_HOME -and (-not $installed -or $arguments[0] -eq 'install') -and (Test-Path -LiteralPath (Join-Path $root 'bin\skillarium.cmd'))) {
         Add-ToUserPath (Join-Path $root 'bin')

@@ -18,6 +18,7 @@ from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
 import old_engine
 
 WINDOWS = os.name == 'nt'
+PWSH = shutil.which('pwsh')
 
 
 class EngineInstall:
@@ -257,20 +258,37 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         self.assertIn('after failure 1', result.stdout, result.stdout + result.stderr)
         self.assertEqual(self.version(), '0.1.0')
 
-    def test_bootstrap_passes_arguments_to_an_engine_before_1_0_unchanged(self):
-        # Such an engine stays where Node.js cannot run, and the published script goes on meeting it.
+    def assert_arguments_arrive(self, program):
+        """The published script, run from memory in program, hands its arguments to the installed engine."""
+        self.home = self.root / "O'Neil\u2019s engine home"
         engine = self.home / 'current'
-        (engine / 'scripts').mkdir(parents=True)
+        for folder in ('scripts', 'client/dist'):
+            (engine / folder).mkdir(parents=True)
         (engine / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
-        (engine / 'scripts' / 'skillarium.ps1').write_text('foreach ($item in $args) { "[$item]" }\nexit 7\n', encoding='utf-8')
-        arguments = ['client', '-Library', 'https://host/owner/skills.git', '-Path', 'C:\\My Skills\\', '-Name', '', '-TokenFile', 'C:\\Token\\',
-                     '\\\\host\\my share\\\\', 'say "hi" now', 'a\\"b', 'two  spaces ', "it's"]
+        # Before 1.0 an engine is PowerShell; it stays where Node.js cannot run, so the script goes on meeting it.
+        (engine / 'scripts' / 'skillarium.ps1').write_text(
+            'if ($env:SKILLARIUM_ARGUMENTS) { "left behind" }\nforeach ($item in $args) { "[$item]" }\nexit 7\n', encoding='utf-8')
         block = f"([scriptblock]::Create([IO.File]::ReadAllText('{ROOT / 'scripts' / 'skillarium.ps1'}')))"
-        quoted = ' '.join(item if item.startswith('-') else "'" + item.replace("'", "''") + "'" for item in arguments)
-        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-EncodedCommand',
-                                 base64.b64encode(f'& {block} {quoted}; "code $LASTEXITCODE"'.encode('utf-16-le')).decode()],
-                                env=dict(os.environ, SKILLARIUM_HOME=str(self.home)), capture_output=True, text=True, encoding='utf-8', errors='replace')
-        self.assertEqual(result.stdout.splitlines(), [*(f'[{item}]' for item in arguments), 'code 7'], result.stderr)
+        for kind in ('before 1.0', 'new'):
+            if kind == 'new':
+                (engine / 'client' / 'dist' / 'skillarium.cjs').write_text(
+                    'for (const item of JSON.parse(process.env.SKILLARIUM_ARGUMENTS)) console.log(`[${item}]`);\nprocess.exitCode = 7;\n', encoding='utf-8')
+            for arguments in ([], ['status'], ['client', '-Library', 'https://host/owner/skills.git', '-Path', 'C:\\My Skills\\', '-Name', '',
+                                               '-TokenFile', 'C:\\Token\\', '\\\\host\\my share\\\\', 'say "hi" now', 'a\\"b', 'two  spaces ', "it's"]):
+                quoted = ' '.join(item if item.startswith('-') else "'" + item.replace("'", "''") + "'" for item in arguments)
+                result = subprocess.run([program, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-EncodedCommand',
+                                         base64.b64encode(f'& {block} {quoted}; "code $LASTEXITCODE"'.encode('utf-16-le')).decode()],
+                                        env=dict(os.environ, SKILLARIUM_HOME=str(self.home)), capture_output=True, text=True, encoding='utf-8', errors='replace')
+                with self.subTest(engine=kind, arguments=len(arguments)):
+                    self.assertEqual(result.stdout.splitlines(), [*(f'[{item}]' for item in arguments), 'code 7'], result.stderr)
+
+    def test_bootstrap_passes_arguments_unchanged(self):
+        self.assert_arguments_arrive(POWERSHELL)
+
+    @unittest.skipUnless(PWSH, 'PowerShell 7 is not installed')
+    def test_bootstrap_passes_arguments_unchanged_from_powershell_7(self):
+        # It quotes the arguments of programs in another way than Windows PowerShell.
+        self.assert_arguments_arrive(PWSH)
 
 
 @unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')
