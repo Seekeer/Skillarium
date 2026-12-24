@@ -15,8 +15,9 @@ function keyboard(): tty.ReadStream {
 /** Reads one line without showing it. */
 export async function readSecret(question: string): Promise<string> {
   const input = keyboard();
-  process.stderr.write(question);
+  // The echo goes off before the question appears: a pasted token must not outrun it.
   input.setRawMode(true);
+  process.stderr.write(question);
   try {
     return await new Promise<string>((resolve, reject) => {
       let typed = '';

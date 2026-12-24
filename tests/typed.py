@@ -75,7 +75,6 @@ def console_child(result, answer, command):
         if time.monotonic() > deadline:
             child.kill()
         if not typed and PROMPT.strip() in shown():
-            time.sleep(0.5)  # the prompt is printed before the echo is off
             for letter in answer + '\r':
                 keys = (Key * 2)(*(Key(1, down, 1, 13 if letter == '\r' else 0, 0, letter, 0) for down in (1, 0)))
                 kernel.WriteConsoleInputW(keyboard, keys, 2, ctypes.byref(wintypes.DWORD()))
