@@ -70,13 +70,14 @@ async function registerTask(name: string, xml: string): Promise<void> {
   } finally { fs.rmSync(file, { force: true }); }
 }
 
+/** The same definition New-ScheduledTask* of PowerShell gave the clients of 0.2.x. */
 async function createTask(name: string, description: string, action: Action, delayMinutes: number, limitMinutes: number): Promise<void> {
   const start = new Date(Date.now() + delayMinutes * 60_000);
   const two = (value: number): string => String(value).padStart(2, '0');
   const boundary = `${start.getFullYear()}-${two(start.getMonth() + 1)}-${two(start.getDate())}`
     + `T${two(start.getHours())}:${two(start.getMinutes())}:${two(start.getSeconds())}`;
   await registerTask(name, `<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
     <Description>${escapeXml(description)}</Description>
   </RegistrationInfo>
@@ -84,7 +85,7 @@ async function createTask(name: string, description: string, action: Action, del
     <TimeTrigger>
       <Repetition>
         <Interval>PT1H</Interval>
-        <StopAtDurationEnd>false</StopAtDurationEnd>
+        <StopAtDurationEnd>true</StopAtDurationEnd>
       </Repetition>
       <StartBoundary>${boundary}</StartBoundary>
       <Enabled>true</Enabled>
@@ -103,6 +104,13 @@ async function createTask(name: string, description: string, action: Action, del
     <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
     <StartWhenAvailable>true</StartWhenAvailable>
     <ExecutionTimeLimit>PT${limitMinutes}M</ExecutionTimeLimit>
+    <IdleSettings>
+      <Duration>PT10M</Duration>
+      <WaitTimeout>PT1H</WaitTimeout>
+      <StopOnIdleEnd>true</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <UseUnifiedSchedulingEngine>true</UseUnifiedSchedulingEngine>
   </Settings>
   ${actionsXml(action)}
 </Task>

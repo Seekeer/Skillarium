@@ -90,6 +90,56 @@ class MixedClientTests(unittest.TestCase):
         for catalog in ('.agents', '.claude'):
             self.assertTrue(os.path.samefile(self.lib.installed(catalog=catalog, home=home), repo / 'skills' / 'first-skill'))
 
+    def schedules(self, engine, runner):
+        """The hourly schedules one client registers for a library and for the self-update, as text
+        without what must differ: names, folders of the engine and the moment of the first run."""
+        name = 'old' if engine == self.old_engine else 'new'
+        repo, home = self.station(name)
+        # Laid out as installed: enable-updates asks for the files of current.
+        installed = self.lib.root / (name + ' installed') / 'current'
+        shutil.copytree(engine, installed)
+        env = dict(self.environment(home), SKILLARIUM_HOME=str(installed.parent))
+        script = lambda path, *args: ([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', str(installed / (path + '.ps1')), *args]
+                                      if WINDOWS else ['bash', str(installed / (path + '.sh')), *args])
+        if WINDOWS:
+            tasks = [f'Skillarium-Test-{name}-{os.urandom(4).hex()}-{kind}' for kind in ('sync', 'update')]
+            env.update(SKILLARIUM_TASK_NAME=tasks[0], SKILLARIUM_UPDATE_TASK=tasks[1])
+            for task in tasks:
+                self.addCleanup(subprocess.run, ['schtasks', '/Delete', '/TN', task, '/F'], capture_output=True)
+        else:
+            tools = self.lib.root / (name + ' tools')
+            tools.mkdir()
+            (tools / 'systemctl').write_text('#!/bin/sh\necho "$@" >> "$HOME/systemctl.log"\n')
+            (tools / 'systemctl').chmod(0o755)
+            env['PATH'] = f'{tools}{os.pathsep}{env["PATH"]}'
+        for command in (script('install', *(['-Library', str(repo), '-Mode', 'Install'] if WINDOWS else ['--library', str(repo), '--install'])),
+                        script('scripts/skillarium', 'enable-updates')):
+            result = subprocess.run(command, env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        if not WINDOWS:
+            units = home / '.config' / 'systemd' / 'user'
+            texts = {path.name: path.read_text() for path in units.iterdir()}
+            texts['calls'] = (home / 'systemctl.log').read_text()
+        else:
+            texts = {}
+            for kind, task in zip(('sync', 'update'), tasks):
+                export = ('$x = [xml](Export-ScheduledTask -TaskName $env:TASK); foreach ($part in "Triggers", "Principals", "Settings", "Actions") '
+                          '{ foreach ($node in $x.Task.$part.SelectNodes(".//*[not(*)]")) { $node.ParentNode.LocalName + "/" + $node.LocalName + "=" + $node.InnerText } }; '
+                          '"Description=" + $x.Task.RegistrationInfo.Description')
+                result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', export], env=dict(env, TASK=task),
+                                        capture_output=True, text=True, encoding='utf-8', errors='replace')
+                lines = [line for line in result.stdout.splitlines() if '/StartBoundary=' not in line]
+                self.assertTrue(any('wscript.exe' in line for line in lines), result.stdout + result.stderr)
+                texts[kind] = '\n'.join(sorted(lines))
+        # Windows spells the temporary folder both ways: with 8.3 names and without.
+        for spelling in (str(installed.parent), os.path.realpath(installed.parent)):
+            texts = {key: text.replace(spelling, '<home>') for key, text in texts.items()}
+        return texts
+
+    def test_schedules_are_those_of_the_older_client(self):
+        self.maxDiff = None
+        self.assertEqual(self.schedules(self.lib.engine, self.new), self.schedules(self.old_engine, self.old))
+
     def test_one_clone_is_never_synchronized_by_both_at_once(self):
         repo, home = self.station('laptop')
         self.finish(self.start(self.new(repo), home))
