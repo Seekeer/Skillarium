@@ -114,14 +114,18 @@ def app_platform(path):
     raise SystemExit(f'Unknown app installer: {path.name}')
 
 
-def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
+def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=None):
     """Write the release files of one version into out; returns the feed.
 
     files (path, mode, bytes) default to the engine at HEAD; apps are app
     installers already in out (Skillarium-Setup-<v>.exe, Skillarium-<v>.AppImage).
+    latest: the bytes of latest.json; without them it describes this version too.
     """
     files = sorted((engine_files() if files is None else list(files)) +
                    [('VERSION', 0o644, (version + '\n').encode())])
+    if any(name == 'client/runtime.txt' for name, _, _ in files) and (latest is None or json.loads(latest)['version'] == version):
+        # 0.2.3 would switch to it without its Node.js and never recover.
+        raise SystemExit(f'The engine {version} needs Node.js: its latest.json must go on naming 0.2.4')
     out.mkdir(parents=True, exist_ok=True)
     base = f'skillarium-engine-{version}'
     archives = {'linux': out / f'{base}.tar.gz', 'windows': out / f'{base}.zip'}
@@ -143,8 +147,9 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     for app in apps:
         app = out / Path(app).name
         feed['app'][app_platform(app)] = entry(app, url)
-    for name in ('latest.json', 'feed.json'):
-        (out / name).write_text(json.dumps(feed, indent=2) + '\n', encoding='utf-8')
+    data = (json.dumps(feed, indent=2) + '\n').encode()
+    (out / 'feed.json').write_bytes(data)
+    (out / 'latest.json').write_bytes(latest or data)
     return feed
 
 

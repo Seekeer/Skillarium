@@ -265,7 +265,8 @@ function Get-NodeVersion {
 # Brings the Node.js an installed version is pinned to (client\runtime.txt), so that this one
 # stays current until the next can really run. False: there is none for this system. In
 # runtime\ <archive>.part is a download the next run continues, and node-v<version> appears
-# only after its program has started here. The caller holds the update lock.
+# only after its program has started here; one that no longer does (damaged, forbidden) is
+# replaced. The caller holds the update lock.
 function Install-Node {
     param([string]$Version)
     $engine = Join-Path $root "versions\$Version"
@@ -282,7 +283,7 @@ function Install-Node {
     $name = "node-$node-win-x64"
     $runtime = Join-Path $root 'runtime'
     $target = Join-Path $runtime "node-$node"
-    if (Test-Path -LiteralPath (Join-Path $target 'node.exe')) { return $true }
+    if ((Get-NodeVersion (Join-Path $target 'node.exe')) -eq $node) { return $true }
     [IO.Directory]::CreateDirectory($runtime) | Out-Null
     $part = Join-Path $runtime "$name.zip.part"
     $incoming = Join-Path $runtime '.incoming'
@@ -313,6 +314,7 @@ function Install-Node {
         } finally { $archive.Dispose() }
         $answer = Get-NodeVersion (Join-Path $incoming 'node.exe')
         if ($answer -ne $node) { throw ($refusal -f "does not start on this computer ($answer)") }
+        if (Test-Path -LiteralPath $target) { [IO.Directory]::Delete($target, $true) }
         [IO.Directory]::Move($incoming, $target)
     } finally {
         if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }

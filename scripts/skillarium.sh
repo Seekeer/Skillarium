@@ -300,7 +300,8 @@ fetch_version() {
 # Brings the Node.js version $1 is pinned to (client/runtime.txt), so that this one stays
 # current until the next can really run. Fails when there is none for this system. In
 # runtime/ <archive>.part is a download the next run continues, and node-v<version> appears
-# only after its program has started here. The caller holds the update lock.
+# only after its program has started here; one that no longer does (damaged, forbidden) is
+# replaced. The caller holds the update lock.
 bring_node() {
     local version=$1 pins="$home/versions/$1/client/runtime.txt" machine node digest name part incoming url code status why answer refusal
     [[ -f "$pins" ]] || return 0
@@ -312,7 +313,8 @@ bring_node() {
         echo "Skillarium $version has no Node.js for this system (Linux $machine). Skipped." >&2
         return 1
     fi
-    [[ ! -f "$home/runtime/node-$node/node" ]] || return 0
+    answer=$("$home/runtime/node-$node/node" --version 2>&1) || true
+    [[ "$answer" != "$node" ]] || return 0
     name="node-$node-linux-$machine"
     part="$home/runtime/$name.tar.gz.part"
     incoming="$home/runtime/.incoming"
@@ -347,7 +349,7 @@ bring_node() {
         rm -rf -- "$incoming"
         die "$(printf "$refusal" "does not start on this computer (${answer:0:300})")"
     fi
-    mv -- "$incoming/bin/node" "$incoming/node" && rmdir -- "$incoming/bin" &&
+    mv -- "$incoming/bin/node" "$incoming/node" && rmdir -- "$incoming/bin" && rm -rf -- "$home/runtime/node-$node" &&
         mv -T -- "$incoming" "$home/runtime/node-$node" || exit 1
     rm -f -- "$part"
 }

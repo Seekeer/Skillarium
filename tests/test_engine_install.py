@@ -270,6 +270,33 @@ class EngineInstall:
         self.assertIn('UPDATED: Skillarium 0.2.4 -> 0.3.2', self.run_skillarium('self-update'))
         self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
 
+    def test_a_node_that_stopped_working_is_replaced_before_the_switch(self):
+        self.install_this_version()
+        good = node_program(self.root)
+        archive = node_archive(good)
+        program = self.home / 'runtime' / f'node-v{NODE}' / ('node.exe' if WINDOWS else 'node')
+        program.parent.mkdir(parents=True)
+        # Damaged, or another program under this name: neither lets current switch.
+        for content in (b'This is not a program.\n', node_program(self.root, 'v1.0.0')):
+            program.write_bytes(content)
+            program.chmod(0o755)
+            self.publish_with_node('0.3.0', archive, served=b'')
+            self.assert_stays('cannot be downloaded')
+        self.serve_node('0.3.0', archive)
+        self.assertIn('UPDATED: Skillarium 0.2.4 -> 0.3.0', self.run_skillarium('self-update'))
+        self.assertEqual(program.read_bytes(), good)
+        self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
+        # The same before a rollback to a version that needs it.
+        self.run_skillarium('install', '--version', '0.2.4')
+        program.write_bytes(b'This is not a program.\n')
+        (self.releases.folder / 'v0.3.0' / NODE_ARCHIVE).unlink()
+        self.assertIn('cannot be downloaded', self.run_skillarium('rollback', expected=1))
+        self.assertEqual(self.version(), '0.2.4')
+        self.assertFalse((self.home / 'skip').exists())
+        self.serve_node('0.3.0', archive)
+        self.assertIn('ROLLED BACK: Skillarium 0.2.4 -> 0.3.0', self.run_skillarium('rollback'))
+        self.assertEqual(program.read_bytes(), good)
+
     def test_a_system_without_node_skips_the_release(self):
         self.install_this_version()
         self.publish_with_node('0.3.0', b'', served=b'', pins=f'node {NODE}\nlinux-riscv64.tar.gz {"0" * 64}\n')

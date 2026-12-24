@@ -82,9 +82,8 @@ class FakeReleases:
             for name in (f'Skillarium-Setup-{version}.exe', f'Skillarium-{version}.AppImage'):
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
-        feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files or self.files)
-        if frozen:
-            (out / 'latest.json').write_bytes((self.folder / ('v' + frozen) / 'latest.json').read_bytes())
+        latest = (self.folder / ('v' + frozen) / 'latest.json').read_bytes() if frozen else None
+        feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files or self.files, latest=latest)
         if corrupt_app:
             for path in apps:
                 path.write_bytes(b'tampered installer')
