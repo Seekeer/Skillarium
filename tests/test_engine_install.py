@@ -9,12 +9,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 
 from fake_releases import FakeReleases
 from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
+import old_engine
 
 WINDOWS = os.name == 'nt'
 
@@ -51,7 +51,7 @@ class EngineInstall:
         output = self.run_skillarium('install')
         self.assertIn('INSTALLED: Skillarium 0.1.0', output)
         self.assertEqual(self.version(), '0.1.0')
-        self.assertTrue((self.home / 'current' / 'scripts' / 'client.ps1').is_file())
+        self.assertTrue((self.home / 'current' / 'client' / 'dist' / 'skillarium.cjs').is_file())
         self.assertTrue(self.command.is_file())
         self.assertIn('Up to date: Skillarium 0.1.0', self.run_skillarium('self-update'))
         self.releases.publish('0.2.0')
@@ -182,11 +182,8 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         # 0.1.0 is Skillarium 0.1.4 as released: powershell.exe -WindowStyle Hidden runs the task (it
         # flashes a console), there is no launcher and nothing moves the task.
         old_script = (ROOT / 'tests' / 'fixtures' / 'skillarium-0.1.4.ps1').read_bytes().replace(b'\r\n', b'\n')
-        files = self.releases.files
-        self.releases.files = [(name, mode, old_script if name == 'scripts/skillarium.ps1' else data)
-                               for name, mode, data in files if name != 'scripts/update-hidden.vbs']
-        self.releases.publish('0.1.0')
-        self.releases.files = files
+        self.releases.publish('0.1.0', files=[(name, mode, old_script if name == 'scripts/skillarium.ps1' else data)
+                                              for name, mode, data in old_engine.files() if name != 'scripts/update-hidden.vbs'])
         self.run_skillarium('install')
         self.run_installed('enable-updates')
         start = self.scheduled_task(task).split('|', 2)[2]
@@ -231,62 +228,6 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(self.version(), '0.2.0')
 
-    def test_add_runs_the_first_working_python(self):
-        """Candidates are judged by running them: WindowsApps holds the Store stubs, which only
-        print an advice, and also the real launcher of the Python install manager."""
-        self.releases.publish('0.1.0')
-        self.run_skillarium('install')
-        library = self.root / 'library'
-        env = self.configure_library(1)
-        subprocess.run(['git', 'init', '-q', '-b', 'main', str(library)], check=True)
-        skill = self.root / 'my skill' / 'new-skill'
-        skill.mkdir(parents=True)
-        (skill / 'SKILL.md').write_text('---\nname: new-skill\ndescription: Test\n---\nText\n', newline='\n')
-        tools = [os.path.dirname(shutil.which('git')), os.path.join(os.environ['SystemRoot'], 'System32')]
-        real = f'@"{sys.executable}" %*\r\n'
-        launcher = f'@"{sys.executable}" %2 %3 %4 %5 %6\r\n'  # py -3 <arguments>
-        stub = '@echo Python was not found; run without arguments to install from the Microsoft Store 1>&2\r\n@exit /b 9009\r\n'
-        old = '@if "%1"=="--version" (echo Python 3.8.10) else (echo OLD PYTHON RAN)\r\n'
-
-        def add(*folders, expected=0):
-            """folders: (name, {command: script}) in the order of PATH."""
-            path = []
-            for number, (name, commands) in enumerate(folders):
-                folder = self.root / f'{number}-{len(folders)}-{expected}-{"-".join(commands)}' / name
-                folder.mkdir(parents=True, exist_ok=True)
-                for command, text in commands.items():
-                    (folder / (command + '.cmd')).write_text(text, newline='')
-                path.append(str(folder))
-            return self.run_skillarium('add', str(skill), '--dry-run', expected=expected,
-                                       env={**env, 'PATH': os.pathsep.join([*path, *tools])})
-
-        apps, programs = 'Microsoft/WindowsApps', 'Programs/Python'
-        self.assertIn('Проверка пройдена: new-skill', add((apps, {'py': launcher})))
-        self.assertIn('new-skill', add((apps, {'python': stub, 'python3': stub}), (programs, {'python': real})))
-        output = add((programs, {'py': old}), (apps, {'python3': real}))
-        self.assertIn('new-skill', output)
-        self.assertNotIn('OLD PYTHON RAN', output)
-        # An alias left by a removed package cannot even be started: the next candidate is tried.
-        broken = self.root / 'broken' / 'WindowsApps'
-        broken.mkdir(parents=True)
-        (broken / 'python.exe').write_bytes(b'')
-        tools.insert(0, str(broken))
-        self.assertIn('needs Python 3.9', add(expected=1))
-        self.assertIn('new-skill', add((programs, {'python3': real})))
-        for useless in ({'python': stub, 'python3': stub}, {'python': old}, {}):
-            self.assertIn('needs Python 3.9', add((apps, useless), expected=1))
-
-    def test_looking_for_python_does_not_let_the_install_manager_download_one(self):
-        self.releases.publish('0.1.0')
-        self.run_skillarium('install')
-        folder = self.root / 'WindowsApps'
-        folder.mkdir()
-        log = self.root / 'seen.txt'
-        (folder / 'py.cmd').write_text(f'@echo %PYTHON_MANAGER_AUTOMATIC_INSTALL%>>"{log}"\r\n@exit /b 1\r\n', newline='')
-        path = os.pathsep.join([str(folder), os.path.join(os.environ['SystemRoot'], 'System32')])
-        self.run_skillarium('add', str(self.root), expected=1, env={**self.configure_library(1), 'PATH': path})
-        self.assertEqual(log.read_text().split(), ['false'])
-
     def test_bootstrap_scriptblock_passes_role_arguments(self):
         self.releases.publish('0.1.0')
         # The published bootstrap runs from memory, as irm | scriptblock does; neither success nor
@@ -304,7 +245,7 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         self.assertEqual(self.version(), '0.1.0')
 
 
-@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux client tools unavailable')
+@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')
 class BashEngineInstallTests(EngineInstall, unittest.TestCase):
     def setUp(self):
         super().setUp()

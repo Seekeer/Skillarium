@@ -21,12 +21,24 @@ jobs:
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
-      - name: Server, policy, migration and Linux client (real symlinks, jq, flock)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Client types, unit tests and bundle
+        working-directory: client
         run: |
+          npm ci
+          npm run check
+          npm run build
+          npm test
+      - name: Server, policy, migration and the client on Linux (real symlinks and flock)
+        run: |
+          # jq, flock and curl are for the 0.2.3 engine the update tests start from.
           command -v git jq curl flock
           git --version
-          python3 server/manage.py client-manifest
-          python3 -m unittest discover -s tests -v
+          python3 tests/parallel.py
 
   windows:
     runs-on: windows-latest
@@ -37,11 +49,20 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Server, policy and PowerShell client with real junctions
-        shell: powershell
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Client unit tests and bundle
+        working-directory: client
+        shell: bash
         run: |
-          python -m unittest discover -s tests -v
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci
+          npm run build
+          npm test
+      - name: Server, policy and the client on Windows with real junctions
+        run: python tests/parallel.py
       - name: Windows PowerShell 5.1 installation and native junctions
         shell: powershell
         run: ./tests/windows_native.ps1
@@ -64,14 +85,13 @@ jobs:
           ref: ${{ inputs.ref || github.sha }}
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
       - name: Electron UI tests (Linux needs a virtual display)
         if: runner.os == 'Linux'
         run: |
-          command -v jq flock
           xvfb-run -a npm test
       - name: Electron UI tests
         if: runner.os == 'Windows'

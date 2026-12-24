@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
+from client import ROOT
 
 
 class ReleaseTests(unittest.TestCase):
@@ -30,10 +30,12 @@ class ReleaseTests(unittest.TestCase):
                 names = archive.getnames()
                 self.assertEqual(archive.extractfile('VERSION').read().decode().strip(), version)
                 self.assertTrue(archive.getmember('install.sh').mode & 0o111)
-            self.assertIn('scripts/locate.sh', names)
+                archive_mode = archive.getmember('client/dist/flock').mode
+            self.assertIn('client/dist/skillarium.cjs', names)
+            self.assertTrue(archive_mode & 0o111)
             self.assertIn('server/manage.py', names)
             self.assertIn('client/skills/review-skill-updates/SKILL.md', names)
-            self.assertFalse([name for name in names if name.startswith(('app/', 'tests/', 'skills/'))], names)
+            self.assertFalse([name for name in names if name.startswith(('app/', 'tests/', 'skills/', 'client/src/'))], names)
             with zipfile.ZipFile(Path(first) / (base + '.zip')) as archive:
                 self.assertEqual(sorted(archive.namelist()), sorted(names))
             feed = json.loads((Path(first) / 'latest.json').read_text(encoding='utf-8'))

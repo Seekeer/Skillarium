@@ -2,7 +2,7 @@
 given by --library/-Library, SKILLARIUM_LIBRARY or the Skillarium
 configuration, and a library of a newer format is used read-only.
 
-The engine copy holds only the client files; it is not a library itself.
+The client runs through the files schedules and older apps call: install.*, projects.*.
 """
 import json
 import os
@@ -12,9 +12,8 @@ import subprocess
 import sys
 import unittest
 
-from fixture import CLIENT, HAS_BASH_CLIENT, POWERSHELL, ROOT, Library
+from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, Library
 
-ENGINE_FILES = [item for item in CLIENT if item.endswith(('.sh', '.ps1', '.vbs'))]
 WINDOWS = os.name == 'nt'
 
 
@@ -26,9 +25,7 @@ class EngineLayout:
         self.lib.register()
         self.client = self.lib.clone('library clone', 'station')
         self.engine = self.lib.root / 'skillarium engine'
-        for relative in ENGINE_FILES:
-            (self.engine / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, self.engine / relative)
+        self.lib.engine.rename(self.engine)
         self.config_home = self.lib.root / 'config home'
 
     def env(self, **extra):
@@ -74,7 +71,7 @@ class EngineLayout:
         self.assertFalse((self.engine / 'skills').exists())
 
     def test_builtin_skills_are_linked_unless_the_library_has_them(self):
-        shutil.copytree(ROOT / 'client', self.engine / 'client')
+        shutil.copytree(ROOT / 'client' / 'skills', self.engine / 'client' / 'skills')
         builtin = self.engine / 'client' / 'skills' / 'review-skill-updates'
         # A link left by the library's own copy of the skill, which the library since dropped.
         dangling = self.lib.installed('review-skill-updates')

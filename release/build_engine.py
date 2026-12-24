@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the engine archives and the update feed of one Skillarium release.
 
-The engine is the tracked files under ENGINE_PATHS at HEAD. Output (in --out):
+The engine is the tracked files under ENGINE_PATHS at HEAD and the client built from the
+sources (npm run build in client/). Output (in --out):
   skillarium-engine-<version>.tar.gz  (Linux; keeps executable bits)
   skillarium-engine-<version>.zip     (Windows)
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
@@ -26,7 +27,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_PATHS = ('install.sh', 'install.ps1', 'projects.sh', 'projects.ps1', 'scripts/', 'server/',
-                'templates/', 'client/', 'README.md', '.gitattributes')
+                'templates/', 'client/skills/', 'client/runtime.txt', 'README.md', '.gitattributes')
+# Built by client/build.mjs, with the mode in the archive.
+BUILT = {'client/dist/skillarium.cjs': 0o644, 'client/dist/flock': 0o755}
 # Oldest library format this engine still reads (and could migrate from).
 MIN_FORMAT = 1
 DEFAULT_BASE_URL = 'https://github.com/Seekeer/Skillarium/releases/download'
@@ -56,18 +59,28 @@ def engine_files():
         if mode == b'120000':
             raise SystemExit(f'Symlinks are not supported in the engine: {name}')
         files.append((name, 0o755 if mode == b'100755' else 0o644, git('cat-file', 'blob', obj.decode())))
-    return sorted(files)
+    return sorted(files + built_files())
+
+
+def built_files():
+    """(path, mode, bytes) of the built client; see client/build.mjs."""
+    files = []
+    for name, mode in BUILT.items():
+        path = ROOT / name
+        if not path.is_file():
+            raise SystemExit(f'{name} is not built: run npm ci and npm run build in client/')
+        files.append((name, mode, path.read_bytes()))
+    return files
 
 
 def supported_format(files):
-    """The library format of the archived files; all three engine copies must agree."""
-    text = {name: data.decode('utf-8') for name, _, data in files}
+    """The library format of the archived files; the server and the client must agree."""
+    text = {name: data.decode('utf-8') for name, _, data in files if name.endswith(('.py', '.cjs'))}
     value = int(re.search(r'^SUPPORTED_FORMAT = (\d+)$', text['server/hosting.py'], re.M).group(1))
-    for script, pattern in (('scripts/locate.sh', r'^supported_format=(\d+)$'),
-                            ('scripts/locate.ps1', r'^\$supportedFormat = (\d+)\s*$')):
-        found = int(re.search(pattern, text[script], re.M).group(1))
-        if found != value:
-            raise SystemExit(f'Supported format differs: server/hosting.py {value}, {script} {found}')
+    client = 'client/dist/skillarium.cjs'
+    found = int(re.search(r'^var SUPPORTED_FORMAT = (\d+);$', text[client], re.M).group(1))
+    if found != value:
+        raise SystemExit(f'Supported format differs: server/hosting.py {value}, {client} {found}')
     return value
 
 

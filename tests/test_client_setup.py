@@ -14,6 +14,7 @@ import unittest
 from fake_gitea import FakeGitea
 from fake_releases import FakeReleases
 from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
+import typed
 
 WINDOWS = os.name == 'nt'
 ADMINISTRATORS = 'S-1-5-32-544'
@@ -87,6 +88,18 @@ class ClientSetup:
         self.assertNotIn('alice-token', output)
         self.assertIn('Existing clone kept', self.connect())
 
+    def test_prompted_token_connects_without_leaking_token(self):
+        code, shown = typed.run([*self.setup, *self.arguments('--no-app', '--no-schedule')], self.env, '  alice-tokem\bn  ')
+        self.assertEqual(code, 0, shown)
+        self.assertIn('Token:', shown)
+        self.assertNotIn('alice', shown.replace(self.gitea.url('alice', 'skills'), ''))
+        self.assertIn('alice-token', (self.home / '.git-credentials').read_text(encoding='utf-8'))
+        self.assertIn('Shared text',
+                      (self.home / '.agents' / 'skills' / 'first-skill' / 'SKILL.md').read_text(encoding='utf-8'))
+
+    def arguments(self, *extra):
+        return ['--library', self.gitea.url('alice', 'skills'), *extra]
+
     def test_token_without_write_access_changes_nothing(self):
         self.releases.publish('0.1.0')
         output = self.connect(token='bob-token', expected=1)
@@ -109,29 +122,7 @@ class ClientSetup:
 
 @unittest.skipUnless(WINDOWS and POWERSHELL, 'Windows PowerShell unavailable')
 class PowerShellClientSetupTests(ClientSetup, unittest.TestCase):
-    def test_prompted_token_connects_without_leaking_token(self):
-        wrapper = self.root / 'prompted setup.ps1'
-        wrapper.write_text("""param([string]$Setup, [string]$Library)
-function Read-Host {
-    param([string]$Prompt, [switch]$AsSecureString)
-    if (-not $AsSecureString) { throw 'Token must be read securely.' }
-    ConvertTo-SecureString '  alice-token  ' -AsPlainText -Force
-}
-& $Setup -Library $Library -NoApp -NoSchedule -NoLaunch
-exit $LASTEXITCODE
-""", encoding='utf-8')
-        result = subprocess.run(
-            [POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-             '-File', str(wrapper), '-Setup', str(ROOT / 'scripts' / 'setup-client.ps1'),
-             '-Library', self.gitea.url('alice', 'skills')],
-            env=self.env, capture_output=True, text=True, encoding='utf-8', errors='replace')
-        output = result.stdout + result.stderr
-        self.assertEqual(result.returncode, 0, output)
-        self.assertIn('CONNECTED: ' + self.gitea.url('alice', 'skills'), output)
-        self.assertNotIn('alice-token', output)
-        self.assertIn('alice-token', (self.home / '.git-credentials').read_text(encoding='utf-8'))
-        self.assertIn('Shared text',
-                      (self.home / '.agents' / 'skills' / 'first-skill' / 'SKILL.md').read_text(encoding='utf-8'))
+    setup = [POWERSHELL, '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(ROOT / 'scripts' / 'setup-client.ps1')]
 
     def owners(self):
         """SIDs of the owners of the folders Git checks before it reads a clone."""
@@ -189,8 +180,10 @@ exit $LASTEXITCODE
         return output
 
 
-@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux client tools unavailable')
+@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')
 class BashClientSetupTests(ClientSetup, unittest.TestCase):
+    setup = ['bash', str(ROOT / 'scripts' / 'setup-client.sh')]
+
     def config_file(self):
         return self.home / '.config' / 'skillarium' / 'config.json'
 

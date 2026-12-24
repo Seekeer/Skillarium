@@ -15,7 +15,7 @@ import { AGENT_FOLDERS, agentLink, createLink, globalLinks, linkInfo, linkState,
 import { waitForLock, type Lock } from './locks.ts';
 import { addExcludeLine, linkSkill, readSyncStatus, type SyncStatus } from './sync.ts';
 import {
-  Failure, compareText, covers, findKey, isFile, isFolder, isInside, isObject, messageOf, pathKey, readText, samePath,
+  Failure, canonicalPath, compareText, covers, findKey, homeDir, isFile, isFolder, isInside, isObject, messageOf, pathKey, readText, samePath,
   stateDir, windows, withoutSlash, writeText, type Output,
 } from './system.ts';
 
@@ -70,9 +70,9 @@ export function bindingsLock(engine: string): Promise<Lock> {
 /** A path in the temporary folder that no longer exists: what a test run leaves behind. */
 function isDisposable(target: string): boolean {
   if (!target || fs.existsSync(target)) return false;
-  const roots = windows ? [os.tmpdir(), process.env.TEMP, process.env.TMP, path.join(process.env.LOCALAPPDATA ?? '', 'Temp')]
-    : [process.env.TMPDIR || '/tmp', '/tmp'];
-  return roots.some((root) => root && path.isAbsolute(root) && isInside(root, target));
+  // TEMP often holds an 8.3 name (C:\Users\ABCDEF~1), while targets of links are long.
+  return [os.tmpdir(), windows ? path.join(homeDir(), 'AppData', 'Local', 'Temp') : '/tmp']
+    .some((root) => isFolder(root) && isInside(canonicalPath(root), target));
 }
 
 export function projectKey(folder: string): string {

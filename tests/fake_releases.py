@@ -4,18 +4,21 @@ Serves  /releases/latest/download/<file>   (newest stable release)
         /releases/download/v<version>/<file>
         /api/releases                       (newest first, pre-releases included)
 Releases are built from the working tree with release/build_engine.py, so the
-tests run the engine as it is now. Faults cut a download short.
+tests run the engine as it is now; files of another engine (old_engine.files()) make
+an older release. Faults cut a download short.
 """
 import json
 from pathlib import Path
 import subprocess
 import sys
 import threading
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'release'))
 import build_engine  # noqa: E402
+import client  # noqa: E402,F401  builds the client
 
 
 def worktree_files():
@@ -43,7 +46,7 @@ def worktree_files():
                 if b'\0' not in data:
                     data = data.replace(b'\r\n', b'\n')
                 files.append((name, mode, data))
-    return files
+    return files + build_engine.built_files()
 
 
 class FakeReleases:
@@ -66,7 +69,7 @@ class FakeReleases:
     def env(self):
         return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url}
 
-    def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False):
+    def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False, files=None):
         out = self.folder / ('v' + version)
         apps = []
         if app or corrupt_app:
@@ -75,7 +78,13 @@ class FakeReleases:
             for name in (f'Skillarium-Setup-{version}.exe', f'Skillarium-{version}.AppImage'):
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
-        feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=self.files)
+        url = self.releases_url + '/download'
+        if files is None:
+            feed = build_engine.build(version, out, url, apps=apps, files=self.files)
+        else:
+            # Engines of 0.2.x and before had no built client to compare the format with.
+            with mock.patch.object(build_engine, 'supported_format', return_value=1):
+                feed = build_engine.build(version, out, url, apps=apps, files=files)
         if corrupt_app:
             for path in apps:
                 path.write_bytes(b'tampered installer')

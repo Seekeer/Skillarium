@@ -1,4 +1,4 @@
-"""Disposable library: upstream source, bare remote, fake hosting and clones.
+"""Disposable library: upstream source, bare remote, fake hosting, clones and an engine.
 
 Nothing here touches the real profile: HOME, caches and Git configuration of
 child processes point into a temporary directory.
@@ -12,21 +12,20 @@ import sys
 import tempfile
 import uuid
 
+import client
+from client import ROOT
 from fake_hosting import FakeHosting, protect
+import old_engine
 
-ROOT = Path(__file__).resolve().parents[1]
-CLIENT = ('install.sh', 'install.ps1', 'scripts/client.sh', 'scripts/client.ps1', 'scripts/sync-hidden.vbs',
-          'scripts/locate.sh', 'scripts/locate.ps1', 'scripts/bridge.sh', 'scripts/bridge.ps1',
-          'projects.sh', 'projects.ps1', 'scripts/bindings.sh', 'scripts/bindings.ps1',
-          'README.md', '.gitattributes', '.gitignore', '.agent-skills-client.json')
 TEST_TASK = 'Skillarium-Test-' + uuid.uuid4().hex
-HAS_BASH_CLIENT = os.name != 'nt' and all(shutil.which(tool) for tool in ('bash', 'jq', 'flock', 'curl'))
-POWERSHELL = (shutil.which('powershell.exe') if os.name == 'nt'
-              else os.environ.get('AGENT_SKILLS_PWSH') or shutil.which('pwsh'))
+HAS_BASH_CLIENT = os.name != 'nt' and bool(shutil.which('bash'))
+POWERSHELL = shutil.which('powershell.exe') if os.name == 'nt' else None
 
 
 class Library:
-    def __init__(self, case, server_machine='i3'):
+    """legacy: the library carries the engine 0.2.3 itself, as before Skillarium was installed apart."""
+
+    def __init__(self, case, server_machine='i3', legacy=False):
         temp = tempfile.TemporaryDirectory(prefix='agent skills ')
         case.addCleanup(temp.cleanup)
         self.case = case
@@ -41,7 +40,7 @@ class Library:
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.invalid',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.invalid',
                         GIT_TERMINAL_PROMPT='0', PYTHONIOENCODING='utf-8',
-                        # Legacy-layout syncs would install Skillarium from GitHub; tests/test_bridge.py covers it.
+                        # The 0.2.3 engine inside a library would install Skillarium from GitHub; test_bridge.py covers it.
                         SKILLARIUM_NO_BRIDGE='1',
                         # Sync and Install modes change a task of this name: never the user's own.
                         SKILLARIUM_TASK_NAME=TEST_TASK, SKILLARIUM_UPDATE_TASK=TEST_TASK + '-Update')
@@ -55,9 +54,11 @@ class Library:
         seed = self.root / 'seed'
         seed.mkdir()
         self.git(seed, 'init', '-q', '-b', 'main')
-        for relative in CLIENT:
-            (seed / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, seed / relative)
+        for relative in ('README.md', '.gitattributes'):
+            shutil.copyfile(ROOT / 'templates/library' / relative, seed / relative)
+        shutil.copyfile(ROOT / '.gitignore', seed / '.gitignore')
+        if legacy:
+            old_engine.add_to_library(seed)
         (seed / 'sources.json').write_text('{"version": 2, "skills": {}}\n')
         config = json.loads((ROOT / 'templates/library/agent-skills.json').read_text())
         config['server']['machine'] = server_machine
@@ -68,6 +69,7 @@ class Library:
         self.host = FakeHosting(self.remote, self.env)
         case.addCleanup(self.host.stop)
         self.server = self.clone('server', 'i3')
+        self.engine = client.copy_engine(self.root / 'engine')
 
     def git(self, cwd, *args, env=None):
         result = subprocess.run(['git', '-C', str(cwd), *args], env=dict(self.env, **(env or {})),
@@ -123,8 +125,9 @@ class Library:
         self.git(repo, 'pull', '-q', '--ff-only')
 
     def sync(self, repo, mode='--sync-only', expected=0, home=None, args=()):
+        """The client through install.sh, as the timer runs it."""
         env = dict(self.env, HOME=str(home or self.home), XDG_CACHE_HOME=str((home or self.home) / '.cache'))
-        result = subprocess.run(['bash', str(repo / 'install.sh'), mode, *args], env=env,
+        result = subprocess.run(['bash', str(self.engine / 'install.sh'), '--library', str(repo), mode, *args], env=env,
                                 capture_output=True, text=True, encoding='utf-8')
         output = result.stdout + result.stderr
         if expected is not None:
@@ -132,11 +135,12 @@ class Library:
         return output
 
     def powershell(self, repo, mode='Sync', expected=0, home=None, extra=()):
+        """The client through install.ps1."""
         env = dict(self.env, HOME=str(home or self.home), USERPROFILE=str(home or self.home),
                    LOCALAPPDATA=str((home or self.home) / 'AppData' / 'Local'),
                    APPDATA=str((home or self.home) / 'AppData' / 'Roaming'))
         result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                                 '-File', str(repo / 'install.ps1'), '-Mode', mode, *extra],
+                                 '-File', str(self.engine / 'install.ps1'), '-Library', str(repo), '-Mode', mode, *extra],
                                 env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')
         output = result.stdout + result.stderr
         if expected is not None:
