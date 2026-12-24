@@ -70,20 +70,101 @@ fn encode(path: &str) -> String {
     result
 }
 
-/// The address a redirect leads to.
+/// A part of a domain name in ASCII letters (RFC 3492): "рф" as "p1ai".
+fn punycode(label: &str) -> String {
+    const BASE: usize = 36;
+    let letters: Vec<usize> = label.chars().map(|letter| letter as usize).collect();
+    let mut result: String = label.chars().filter(char::is_ascii).collect();
+    let plain = result.len();
+    if plain > 0 {
+        result.push('-');
+    }
+    let (mut code, mut delta, mut bias, mut done) = (128, 0, 72, plain);
+    while let Some(next) = letters.iter().copied().filter(|letter| *letter >= code).min() {
+        delta += (next - code) * (done + 1);
+        code = next;
+        for letter in &letters {
+            if *letter < code {
+                delta += 1;
+            }
+            if *letter != code {
+                continue;
+            }
+            let mut rest = delta;
+            for place in (BASE..).step_by(BASE) {
+                let limit = place.saturating_sub(bias).clamp(1, 26);
+                let digit = if rest < limit { rest } else { limit + (rest - limit) % (BASE - limit) };
+                result.push(b"abcdefghijklmnopqrstuvwxyz0123456789"[digit] as char);
+                if rest < limit {
+                    break;
+                }
+                rest = (rest - limit) / (BASE - limit);
+            }
+            done += 1;
+            // The bias keeps the next number short.
+            delta /= if done == plain + 1 { 700 } else { 2 };
+            delta += delta / done;
+            bias = 0;
+            while delta > 455 {
+                delta /= BASE - 1;
+                bias += BASE;
+            }
+            bias += BASE * delta / (delta + 38);
+            delta = 0;
+        }
+        delta += 1;
+        code += 1;
+    }
+    result
+}
+
+/// An origin as it is asked for: names of domains in ASCII letters.
+fn ascii_origin(origin: &str) -> String {
+    let (scheme, host) = origin.split_once("://").unwrap_or(("", origin));
+    let (name, port) = host.split_at(if host.is_ascii() { host.len() } else { host.find(':').unwrap_or(host.len()) });
+    let labels = name.split('.').map(|label| if label.is_ascii() { label.to_string() } else { format!("xn--{}", punycode(label)) });
+    format!("{scheme}://{}{port}", labels.collect::<Vec<_>>().join("."))
+}
+
+/// The address a redirect leads to: a reference is resolved against the current one (RFC 3986, 5.2).
 fn follow(from: &str, location: &str) -> Option<String> {
-    let (origin, path) = split_url(from)?;
+    let location = location.split('#').next()?;
     if split_url(location).is_some() {
         return Some(location.to_string());
     }
+    let (origin, path) = split_url(from)?;
     if location.starts_with("//") {
         return Some(format!("{}:{location}", origin.split(':').next()?));
     }
-    if location.starts_with('/') {
-        return Some(format!("{origin}{location}"));
+    let current = path.split('#').next()?;
+    if location.is_empty() {
+        return Some(format!("{origin}{current}"));
     }
-    let folder = path.split('?').next()?.rsplit_once('/').map_or("", |(folder, _)| folder);
-    Some(format!("{origin}{folder}/{location}"))
+    let current = current.split('?').next()?;
+    let (path, query) = location.split_at(location.find('?').unwrap_or(location.len()));
+    let path = match path {
+        "" => current.to_string(),
+        path if path.starts_with('/') => path.to_string(),
+        path => format!("{}/{path}", current.rsplit_once('/').map_or("", |(folder, _)| folder)),
+    };
+    Some(format!("{origin}{}{query}", without_dots(&path)))
+}
+
+/// "/a/./b/../c" as "/a/c".
+fn without_dots(path: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut is_folder = true;
+    for part in path.split('/').skip(1) {
+        is_folder = matches!(part, "." | "..");
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    format!("/{}{}", parts.join("/"), if is_folder && !parts.is_empty() { "/" } else { "" })
 }
 
 // --- The proxy -----------------------------------------------------------------------
@@ -201,7 +282,7 @@ pub fn request(options: &Request) -> Result<Response> {
     let first = split_url(&url).map(|(origin, _)| origin);
     for _ in 0..=5 {
         let Some((origin, path)) = split_url(&url) else { fail!("Invalid address: {url}") };
-        let address = format!("{origin}{}", encode(path));
+        let address = format!("{}{}", ascii_origin(&origin), encode(path));
         // A token is meant for the server it was given to.
         let (status, body, location) = send(options, &address, &origin, first.as_deref() == Some(&origin))?;
         if !matches!(status, 301 | 302 | 303 | 307 | 308) || location.is_empty() {
@@ -237,8 +318,36 @@ mod tests {
         assert_eq!(split_origin("http://[::1]:81"), ("[::1]", 81));
         assert_eq!(split_origin("http://[::1]"), ("[::1]", 80));
         assert_eq!(encode("/папка/a b?x=1&y=%20#part"), "/%D0%BF%D0%B0%D0%BF%D0%BA%D0%B0/a%20b?x=1&y=%20");
-        for (location, target) in [("https://b/x", "https://b/x"), ("//b/x", "https://b/x"), ("/x", "https://a/x"), ("x", "https://a/p/x")] {
-            assert_eq!(follow("https://a/p/q?r=/s", location).unwrap(), target);
+    }
+
+    #[test]
+    fn domains_in_other_letters() {
+        for (origin, ascii) in [
+            ("https://пример.рф", "https://xn--e1afmkfd.xn--p1ai"), ("http://git.пример.рф:8443", "http://git.xn--e1afmkfd.xn--p1ai:8443"),
+            ("https://bücher.example", "https://xn--bcher-kva.example"), ("https://münchen-ost.de", "https://xn--mnchen-ost-9db.de"),
+            ("https://他们为什么不说中文.cn", "https://xn--ihqwcrb4cv8a8dqg056pqjye.cn"), ("https://кто-есть-кто.рус", "https://xn-----nlcsduevfec1j.xn--p1acf"),
+            ("http://[::1]:80", "http://[::1]:80"), ("https://host", "https://host"),
+        ] {
+            assert_eq!(ascii_origin(origin), ascii);
+        }
+    }
+
+    #[test]
+    fn addresses_of_redirects() {
+        // The examples of RFC 3986, 5.4, without the obsolete ones; a fragment is never sent.
+        for (location, target) in [
+            ("g", "http://a/b/c/g"), ("./g", "http://a/b/c/g"), ("g/", "http://a/b/c/g/"), ("/g", "http://a/g"), ("//g", "http://g"),
+            ("?y", "http://a/b/c/d;p?y"), ("g?y", "http://a/b/c/g?y"), ("#s", "http://a/b/c/d;p?q"), ("g?y#s", "http://a/b/c/g?y"),
+            (";x", "http://a/b/c/;x"), ("", "http://a/b/c/d;p?q"), (".", "http://a/b/c/"), ("./", "http://a/b/c/"), ("..", "http://a/b/"),
+            ("../g", "http://a/b/g"), ("../..", "http://a/"), ("../../g", "http://a/g"), ("../../../g", "http://a/g"), ("/./g", "http://a/g"),
+            ("/../g", "http://a/g"), ("g.", "http://a/b/c/g."), ("..g", "http://a/b/c/..g"), ("./g/.", "http://a/b/c/g/"), ("g/../h", "http://a/b/c/h"),
+            ("g?y/../x", "http://a/b/c/g?y/../x"), ("https://b/x", "https://b/x"),
+        ] {
+            assert_eq!(follow("http://a/b/c/d;p?q", location).unwrap(), target, "{location}");
+        }
+        for (from, location, target) in [("https://a", "x", "https://a/x"), ("https://a", "?x", "https://a/?x"), ("https://a/p?r=/s", "x", "https://a/x"),
+            ("https://a:8443/p", "//b/x", "https://b/x")] {
+            assert_eq!(follow(from, location).unwrap(), target, "{from} {location}");
         }
     }
 
@@ -284,13 +393,14 @@ mod tests {
     fn a_token_stays_with_its_server() {
         let (other, second) = serve(vec!["HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi".into()]);
         let (own, first) = serve(vec![
-            "HTTP/1.1 302 Found\r\nLocation: /next\r\nContent-Length: 0\r\n\r\n".into(),
+            "HTTP/1.1 302 Found\r\nLocation: ?download=1\r\nContent-Length: 0\r\n\r\n".into(),
             format!("HTTP/1.1 302 Found\r\nLocation: {other}/file\r\nContent-Length: 0\r\n\r\n"),
         ]);
         let url = format!("{own}/start");
         let answer = request(&Request { headers: &[("Authorization", "token secret")], ..Request::get(&url) }).unwrap();
         assert_eq!((answer.status, answer.body.as_slice(), answer.url), (200, b"hi".as_slice(), format!("{other}/file")));
-        assert!(first.join().unwrap().iter().all(|asked| asked.contains("token secret")));
+        let asked = first.join().unwrap();
+        assert!(asked.iter().all(|asked| asked.contains("token secret")) && asked[1].starts_with("get /start?download=1 "));
         let asked = second.join().unwrap();
         assert!(asked[0].starts_with("get /file http/1.1") && asked[0].contains("user-agent: skillarium") && !asked[0].contains("secret"));
     }
