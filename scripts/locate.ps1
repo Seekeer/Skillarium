@@ -57,11 +57,23 @@ function ConvertTo-RepoId {
     return $null
 }
 
-function Get-LibraryRepoId {
+# Origin URL of a clone. Git ignores the configuration of a folder that belongs to another
+# owner; reading the file itself still tells which library it is.
+function Get-LibraryOrigin {
     param([string]$Path)
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
-    try { $url = [string](& git -C $Path config --get remote.origin.url 2>$null) } finally { $ErrorActionPreference = $previous }
+    try {
+        $url = [string](& git -C $Path config --get remote.origin.url 2>$null)
+        $file = [IO.Path]::Combine($Path, '.git', 'config')
+        if (-not $url -and [IO.File]::Exists($file)) { $url = [string](& git config --file $file --get remote.origin.url 2>$null) }
+        return $url
+    } finally { $ErrorActionPreference = $previous }
+}
+
+function Get-LibraryRepoId {
+    param([string]$Path)
+    $url = Get-LibraryOrigin $Path
     if (-not $url) { return $null }
     return (ConvertTo-RepoId $url)
 }

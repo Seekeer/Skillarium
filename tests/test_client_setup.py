@@ -16,6 +16,7 @@ from fake_releases import FakeReleases
 from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
 
 WINDOWS = os.name == 'nt'
+ADMINISTRATORS = 'S-1-5-32-544'
 SKILL = '---\nname: first-skill\ndescription: A skill of the library\n---\n\nShared text\n'
 
 
@@ -131,6 +132,47 @@ exit $LASTEXITCODE
         self.assertIn('alice-token', (self.home / '.git-credentials').read_text(encoding='utf-8'))
         self.assertIn('Shared text',
                       (self.home / '.agents' / 'skills' / 'first-skill' / 'SKILL.md').read_text(encoding='utf-8'))
+
+    def owners(self):
+        """SIDs of the owners of the folders Git checks before it reads a clone."""
+        script = ('foreach ($path in $env:CLONE, "$env:CLONE\\.git") '
+                  '{ (Get-Acl -LiteralPath $path).GetOwner([Security.Principal.SecurityIdentifier]).Value }')
+        return subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', script], check=True, text=True,
+                              capture_output=True, env=dict(self.env, CLONE=str(self.path))).stdout.split()
+
+    def give_to_administrators(self):
+        for path in (self.path, self.path / '.git'):
+            if subprocess.run(['icacls', str(path), '/setowner', '*' + ADMINISTRATORS], capture_output=True).returncode:
+                self.skipTest('giving a folder to Administrators needs an elevated run')
+
+    def test_clone_belongs_to_the_user_after_an_elevated_run(self):
+        self.releases.publish('0.1.0')
+        user = subprocess.run([POWERSHELL, '-NoProfile', '-Command', '[Security.Principal.WindowsIdentity]::GetCurrent().User.Value'],
+                              check=True, capture_output=True, text=True).stdout.strip()
+        self.connect()
+        self.assertEqual(self.owners(), [user, user])
+        # Repeating the command repairs a clone an older version left to the Administrators.
+        self.give_to_administrators()
+        self.assertEqual(self.owners(), [ADMINISTRATORS] * 2)
+        self.assertIn('Existing clone kept', self.connect())
+        self.assertEqual(self.owners(), [user, user])
+
+    def test_a_refused_folder_keeps_its_owner(self):
+        self.releases.publish('0.1.0')
+        self.gitea.create_repo('alice', 'other')
+        self.path.parent.mkdir(parents=True)
+        self.git(self.root, 'clone', '-q', self.gitea.url('alice', 'other'), str(self.path))
+        self.give_to_administrators()
+        self.assertIn('not of', self.connect(expected=1))
+        self.assertEqual(self.owners(), [ADMINISTRATORS] * 2)
+
+    def test_a_clone_git_refuses_is_recognized_and_the_reason_is_shown(self):
+        self.releases.publish('0.1.0')
+        self.connect()
+        self.env['GIT_TEST_ASSUME_DIFFERENT_OWNER'] = '1'
+        output = self.connect(expected=1)
+        self.assertIn('Existing clone kept', output)
+        self.assertIn('dubious ownership', output)
 
     def config_file(self):
         return self.home / 'AppData' / 'Roaming' / 'Skillarium' / 'config.json'

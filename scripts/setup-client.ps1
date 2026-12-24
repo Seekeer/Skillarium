@@ -83,7 +83,7 @@ function Find-KnownLibrary {
     foreach ($item in $Libraries) {
         $itemKey = Get-LibraryKey $item.url
         if (-not $itemKey -and (Test-Path -LiteralPath ([IO.Path]::Combine($item.path, '.git')))) {
-            $itemKey = Get-LibraryKey (Invoke-Git -GitArgs @('-C', $item.path, 'config', '--get', 'remote.origin.url') -Quiet)
+            $itemKey = Get-LibraryKey (Get-LibraryOrigin $item.path)
         }
         if ($itemKey -and $itemKey -eq $Key) { return $item }
     }
@@ -135,6 +135,29 @@ function Save-Credential {
         $request | & git credential approve
     } finally { [Console]::InputEncoding = $inputEncoding }
     if ($LASTEXITCODE -ne 0) { throw 'The Git credential helper did not store the token.' }
+}
+
+# An elevated run leaves the folders it creates to the Administrators group, and Git then
+# refuses the clone to the hourly sync, which is not elevated ("dubious ownership").
+function Set-CloneOwner {
+    param([string]$Path)
+    $administrators = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    foreach ($folder in @($Path, (Join-Path $Path '.git'))) {
+        if (-not (Test-Path -LiteralPath $folder -PathType Container)) { continue }
+        if ((Get-Acl -LiteralPath $folder).GetOwner([Security.Principal.SecurityIdentifier]) -ne $administrators) { continue }
+        # Only the owner is written; the access rules stay as they are.
+        $security = New-Object Security.AccessControl.DirectorySecurity
+        $security.SetOwner($user)
+        $directory = New-Object IO.DirectoryInfo $folder
+        try {
+            if ($PSVersionTable.PSEdition -eq 'Core') { [IO.FileSystemAclExtensions]::SetAccessControl($directory, $security) }
+            else { $directory.SetAccessControl($security) }
+        } catch {
+            throw "$folder belongs to Administrators, so Git refuses it to the hourly sync, and its owner cannot be changed: $($_.Exception.Message) Repeat this command as administrator."
+        }
+        Write-Output "Owner of $folder set to the current user."
+    }
 }
 
 function Install-App {
@@ -191,7 +214,7 @@ try {
     Remove-Variable token
 
     if (Test-Path -LiteralPath (Join-Path $Path '.git')) {
-        $origin = Invoke-Git -GitArgs @('-C', $Path, 'config', '--get', 'remote.origin.url') -Quiet
+        $origin = Get-LibraryOrigin $Path
         $existing = $null
         try { $existing = Split-LibraryUrl $origin } catch { }
         if (-not $existing -or (Get-LibraryKey $origin) -ne $key) {
@@ -205,6 +228,7 @@ try {
         Invoke-Git -GitArgs @('-c', 'credential.interactive=false', 'clone', '-q', $url, $Path) | Out-Null
         Write-Output "Library cloned into $Path"
     }
+    Set-CloneOwner $Path
     if (-not (Test-Path -LiteralPath (Join-Path $Path 'agent-skills.json')) -or -not (Test-Path -LiteralPath (Join-Path $Path 'sources.json'))) {
         throw "$url is not a skill library."
     }

@@ -1,7 +1,7 @@
 {
   "files": {
     ".gitattributes": "33a26aeab410c1c325f572e28eb94da61d399d412ad4cfec2e8b101f767d6f4b",
-    "README.md": "951941b5672088795e866c6a7dd8ec5fde2257e7754c174a91e1c94e203872a8",
+    "README.md": "0128b15d8282404e8ee2859922cd7bf417a31e211549f3ed334e4ca4ebdf06c2",
     "install.ps1": "aa75cf3412268f0a9285902fdee9e1d8dcd31035392c613a512e847e9bc48ec8",
     "install.sh": "60a24d3fb92ec8488c978bb99b24b4d71ffe0d3d833d040cbb41cb98c3d0d4cd",
     "projects.ps1": "9116d5f499f348c1b44327b9ec1fa04c535a6face5c343b8869b9cbf1f06166a",
@@ -12,7 +12,7 @@
     "scripts/bridge.sh": "9e5c76836aceb83f2ebaf8c1588d69670a3ecb2b894253bf09059b12fccd2f7f",
     "scripts/client.ps1": "8c442ac3bc3bcf6de0255f5ed479ae7d469f44d8328a8484d13a415ee00a07e6",
     "scripts/client.sh": "cee4120c1ed5ef4b9ea8fcbe84e31396dd09f23431b4f9b9bec21257a651793b",
-    "scripts/locate.ps1": "1c5fb77a9bcc65e210f5acb19fcb87b527e12bd5a31572b6e4ce4ca5893ea4ac",
+    "scripts/locate.ps1": "d2c3e34f5ec469acc4aa2744678b0d40e5d4b64da96ea0bdcd84f3655904d95d",
     "scripts/locate.sh": "7376e21f0dc47edfd6e148bcb1cb236bc6c2a2e0ae6b3cb10bdaede95ca4aed5",
     "scripts/sync-hidden.vbs": "21a6da4064c064aef079fe122208c3e014e547c430732a92175483a76d12dfaa"
   },
