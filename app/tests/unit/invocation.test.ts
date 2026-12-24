@@ -1,10 +1,11 @@
-// Who may start a skill, read from its SKILL.md frontmatter (main/invocation.cjs).
-const test = require('node:test');
-const assert = require('node:assert');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { invocationOf, withInvocation } = require('../../main/invocation.cjs');
+// Who may start a skill, read from its SKILL.md frontmatter (main/invocation.ts).
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { StatusReport } from '../../../client/src/index.ts';
+import { invocationOf, withInvocation } from '../../main/invocation.ts';
 
 test('reads the invocation flags of the frontmatter', () => {
   assert.strictEqual(invocationOf('---\nname: a\ndescription: Test\n---\nBody\n'), 'auto');
@@ -21,7 +22,7 @@ test('reads the invocation flags of the frontmatter', () => {
 test('adds the invocation of every library skill to the status', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillarium-invocation-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const write = (library, name, text) => {
+  const write = (library: string, name: string, text: string) => {
     fs.mkdirSync(path.join(root, library, 'skills', name), { recursive: true });
     fs.writeFileSync(path.join(root, library, 'skills', name, 'SKILL.md'), text);
   };
@@ -39,9 +40,8 @@ test('adds the invocation of every library skill to the status', (t) => {
       { name: '../team', library: 'team' },
     ],
     projects: [],
-  };
+  } as unknown as StatusReport;
   const result = withInvocation(status);
   assert.deepStrictEqual(result.skills.map((skill) => skill.invocation), ['auto', 'manual', 'auto', null, null, null]);
   assert.strictEqual(result.projects, status.projects);
-  assert.strictEqual(withInvocation(null), null);
 });

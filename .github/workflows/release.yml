@@ -3,8 +3,8 @@ name: Release
 # A tag v<version> (matching app/package.json) publishes, after the full test
 # suite: the app installers (NSIS for Windows, AppImage for Linux) with their
 # electron-updater files, the engine archives, the bootstrap scripts
-# skillarium.sh / skillarium.ps1 and the feed latest.json read by
-# `skillarium self-update`. A version with a suffix (1.2.0-beta.1) is a
+# skillarium.sh / skillarium.ps1, the Node.js archives the engine is pinned to
+# and the feed latest.json read by `skillarium self-update`. A version with a suffix (1.2.0-beta.1) is a
 # pre-release: the beta channel.
 on:
   push:
@@ -65,12 +65,17 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            client/package-lock.json
       - name: Bundle the engine of this release into the app
         shell: bash
-        run: python release/build_engine.py --version "${RELEASE_TAG#v}" --stage app/build/engine
+        run: |
+          npm ci --prefix client
+          npm run build --prefix client
+          python release/build_engine.py --version "${RELEASE_TAG#v}" --stage app/build/engine
       - name: Build the installer
         working-directory: app
         run: |
@@ -96,15 +101,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.resolve.outputs.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: client/package-lock.json
       - uses: actions/download-artifact@v8
         with:
           path: dist
           pattern: app-*
           merge-multiple: true
-      - name: Engine archives, bootstrap scripts and latest.json
+      - name: Engine archives, bootstrap scripts, latest.json and the pinned Node.js
         run: |
           version="${RELEASE_TAG#v}"
-          python3 release/build_engine.py --version "$version" --out dist \
+          npm ci --prefix client
+          npm run build --prefix client
+          python3 release/build_engine.py --version "$version" --out dist --node \
             --app "dist/Skillarium-Setup-$version.exe" --app "dist/Skillarium-$version.AppImage"
       - name: Publish the release
         uses: softprops/action-gh-release@v3
@@ -118,6 +130,7 @@ jobs:
             dist/skillarium-engine-*.zip
             dist/*.sha512
             dist/latest.json
+            dist/node-v*
             dist/skillarium.sh
             dist/skillarium.ps1
             dist/Skillarium-Setup-*.exe

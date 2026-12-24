@@ -1,5 +1,5 @@
-// UI checks of the "Projects" section: the real Electron app drives the real
-// projects.ps1/projects.sh against a temporary library, projects and profile.
+// UI checks of the "Projects" section: the real Electron app with the client inside works
+// on a temporary library, projects and profile.
 import { test, expect, _electron as electron } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,10 +10,6 @@ import { fileURLToPath } from 'node:url';
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repo = path.resolve(appDir, '..');
 const windows = process.platform === 'win32';
-const CLIENT_FILES = ['install.sh', 'install.ps1', 'projects.sh', 'projects.ps1', '.gitattributes',
-  'scripts/client.sh', 'scripts/client.ps1', 'scripts/bindings.sh', 'scripts/bindings.ps1',
-  'scripts/sync-hidden.vbs', 'scripts/locate.sh', 'scripts/locate.ps1', 'scripts/bridge.sh', 'scripts/bridge.ps1',
-  'agent-skills.json'];
 const SHARED = 'shared-skill';
 const OTHER = 'other-skill';
 
@@ -41,22 +37,21 @@ function makeFixture() {
     XDG_CONFIG_HOME: path.join(home, '.config'),
     GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
     GIT_CONFIG_NOSYSTEM: '1',
-    SKILLARIUM_NO_BRIDGE: '1',
     // Sync and Install modes change a scheduled task of this name: never the user's own.
     SKILLARIUM_TASK_NAME: `Skillarium-Test-${path.basename(root).replace(/\W/g, '')}`,
     SKILLARIUM_UPDATE_TASK: `Skillarium-Test-${path.basename(root).replace(/\W/g, '')}-Update`,
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
   };
+  // Electron does not start without the folders every Windows profile has.
+  if (windows) for (const folder of [env.APPDATA, env.LOCALAPPDATA]) fs.mkdirSync(folder, { recursive: true });
   const remote = path.join(root, 'library.git');
   git(root, env, 'init', '--bare', '--initial-branch=main', remote);
   const seed = path.join(root, 'seed');
   fs.mkdirSync(seed);
   git(seed, env, 'init', '-b', 'main');
-  for (const relative of CLIENT_FILES) {
-    fs.mkdirSync(path.dirname(path.join(seed, relative)), { recursive: true });
-    const source = relative === 'agent-skills.json' ? path.join(repo, 'templates', 'library', relative) : path.join(repo, relative);
-    fs.copyFileSync(source, path.join(seed, relative));
+  for (const relative of ['agent-skills.json', '.gitattributes']) {
+    fs.copyFileSync(path.join(repo, 'templates', 'library', relative), path.join(seed, relative));
   }
   const registry = { version: 2, skills: {} };
   for (const name of [SHARED, OTHER]) {
@@ -72,12 +67,8 @@ function makeFixture() {
   const library = path.join(root, 'library with spaces');
   git(root, env, 'clone', remote, library);
   // The first background run installs the default global links.
-  if (windows) {
-    run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-      path.join(library, 'install.ps1'), '-Mode', 'Link'], env, library);
-  } else {
-    run('bash', [path.join(library, 'install.sh'), '--link-only'], env, library);
-  }
+  run(process.execPath, [path.join(repo, 'client', 'dist', 'skillarium.cjs'), 'legacy-install', '--library', library, '--link-only'],
+    env, library);
   const project = (name) => {
     const folder = path.join(root, name);
     fs.mkdirSync(folder);

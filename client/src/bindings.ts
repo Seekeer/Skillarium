@@ -23,7 +23,7 @@ const PROJECT_LIST = '.agent-skills.json';
 /** A project entry: "name", or "owner/repo:name" for the copy of one library. */
 const ENTRY = /^(?:[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:)?([a-z0-9]+(?:-[a-z0-9]+)*)$/;
 
-interface GlobalChoice {
+export interface GlobalChoice {
   enabled: boolean;
   manual: boolean;
   /** The project whose binding turns the global links off once it is applied. */
@@ -553,7 +553,10 @@ export class Bindings {
         && this.#projectSkills(other).some((item) => this.#resolve(item).name === name));
       if (!elsewhere) {
         // The UI asks; cancelling keeps the binding because nothing changed yet.
-        this.output.json({ decision: 'last-project', skill: name, project, global: this.#choice(name), choices: ['global', 'library'] });
+        const decision: LastProjectDecision = {
+          decision: 'last-project', skill: name, project, global: this.#choice(name), choices: ['global', 'library'],
+        };
+        this.output.json(decision);
         return NEEDS_CHOICE;
       }
     }
@@ -587,10 +590,10 @@ export class Bindings {
   // --- Status ---------------------------------------------------------------------------------
 
   async status(): Promise<number> {
-    const projects = [];
+    const projects: ProjectStatus[] = [];
     for (const project of Object.keys(this.#state.projects).sort(compareText)) projects.push(await this.#projectStatus(project));
-    const libraries = [];
-    const skills = [];
+    const libraries: LibraryStatus[] = [];
+    const skills: SkillStatus[] = [];
     for (const library of this.catalog) {
       libraries.push(await libraryStatus(library));
       if (!library.available) continue;
@@ -618,19 +621,20 @@ export class Bindings {
     }
     // Nothing is connected once the last library was disconnected.
     const format = this.repo ? await formatStatus(this.repo) : null;
-    this.output.json({ library: this.repo, state: bindingsFile(), format, libraries, skills, projects });
+    const report: StatusReport = { library: this.repo, state: bindingsFile(), format, libraries, skills, projects };
+    this.output.json(report);
     return 0;
   }
 
-  async #projectStatus(project: string) {
+  async #projectStatus(project: string): Promise<ProjectStatus> {
     const available = isFolder(project);
-    let error: string | null = null;
+    let error: ProjectStatus['error'] = null;
     if (available) try { readProjectList(project); } catch { error = 'invalid-list'; }
-    const skills = [];
+    const skills: ProjectSkillStatus[] = [];
     for (const entry of this.#projectSkills(project)) {
       const { name, library } = this.#resolve(entry);
       const links: Record<string, LinkState> = {};
-      let state = 'applied';
+      let state: ProjectSkillStatus['state'] = 'applied';
       if (!available) state = 'unavailable';
       else if (!library) state = 'library-missing';
       else if (!library.available) state = 'library-unavailable';
@@ -756,7 +760,57 @@ function findConfigured(configured: ConfiguredLibrary[], name: string): Configur
   return found;
 }
 
-interface LibraryStatus {
+export interface ProjectSkillStatus {
+  /** The entry as the project file has it. */
+  name: string;
+  skill: string;
+  library: string | null;
+  state: 'applied' | 'pending' | 'conflict' | 'missing-skill' | 'library-missing' | 'library-unavailable' | 'unavailable';
+  links: Record<string, LinkState>;
+}
+
+export interface ProjectStatus {
+  path: string;
+  available: boolean;
+  error: 'invalid-list' | null;
+  skills: ProjectSkillStatus[];
+}
+
+export interface SkillStatus {
+  name: string;
+  library: string;
+  /** What a project writes to get this very copy. */
+  entry: string;
+  /** This copy is the one linked globally. */
+  active: boolean;
+  shadowedBy: string | null;
+  copies: string[];
+  preferred: boolean;
+  projects: string[];
+  update: UpdatePolicy | null;
+  global: GlobalChoice & { links: Record<string, LinkState> };
+}
+
+/** The answer of `projects status`, also read by the app of 0.2.x. */
+export interface StatusReport {
+  library: string;
+  state: string;
+  format: FormatStatus | null;
+  libraries: LibraryStatus[];
+  skills: SkillStatus[];
+  projects: ProjectStatus[];
+}
+
+/** The answer to unbinding a skill from its last project: a person has to choose. */
+export interface LastProjectDecision {
+  decision: 'last-project';
+  skill: string;
+  project: string;
+  global: GlobalChoice;
+  choices: ['global', 'library'];
+}
+
+export interface LibraryStatus {
   name: string;
   path: string;
   url: string;
@@ -784,7 +838,7 @@ async function libraryStatus(library: CatalogLibrary): Promise<LibraryStatus> {
   };
 }
 
-interface UpdatePolicy {
+export interface UpdatePolicy {
   source: string;
   policy: 'auto' | 'confirm';
   /** A local switch not yet merged into main. */

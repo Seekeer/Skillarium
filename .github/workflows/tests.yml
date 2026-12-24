@@ -63,7 +63,7 @@ jobs:
           npm test
       - name: Server, policy and the client on Windows with real junctions
         run: python tests/parallel.py
-      - name: Windows PowerShell 5.1 installation and native junctions
+      - name: Native junctions and Task Scheduler
         shell: powershell
         run: ./tests/windows_native.ps1
       - name: Hidden console and actual scheduled execution
@@ -87,7 +87,10 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: app/package-lock.json
+          cache-dependency-path: |
+            app/package-lock.json
+            client/package-lock.json
+      - run: npm ci --prefix ../client
       - run: npm ci
       - name: Electron UI tests (Linux needs a virtual display)
         if: runner.os == 'Linux'

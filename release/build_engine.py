@@ -8,7 +8,9 @@ sources (npm run build in client/). Output (in --out):
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
   latest.json                         (feed read by `skillarium self-update`)
-App installers built before (--app) are listed in latest.json as well.
+App installers built before (--app) are listed in latest.json as well. --node adds the
+Node.js archives the engine is pinned to (client/runtime.txt), unchanged from nodejs.org:
+machines download the runtime from the release the engine came from.
 
 Archives have no top-level folder: the installer unpacks them into
 versions/<version>/. A VERSION file is added at the root.
@@ -23,6 +25,7 @@ import re
 import subprocess
 import sys
 import tarfile
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -157,6 +160,20 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     return feed
 
 
+def fetch_node(out):
+    """The pinned Node.js archives, checked against client/runtime.txt."""
+    pins = dict(line.split(' ', 1) for line in (ROOT / 'client' / 'runtime.txt').read_text(encoding='utf-8').splitlines() if line)
+    version = 'v' + pins.pop('node')
+    for suffix, digest in pins.items():
+        name = f'node-{version}-{suffix}'
+        with urllib.request.urlopen(f'https://nodejs.org/dist/{version}/{name}', timeout=300) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f'Checksum mismatch for {name}')
+        (out / name).write_bytes(data)
+        print(f'  {name}  {len(data)} bytes')
+
+
 def stage(version, folder):
     """The engine as plain files (the app bundles it as resources/engine)."""
     for name, mode, data in sorted(engine_files() + [('VERSION', 0o644, (version + '\n').encode())]):
@@ -175,6 +192,7 @@ def main():
                         help='Download prefix; the tag folder v<version> is appended')
     parser.add_argument('--app', action='append', default=[], type=Path,
                         help='App installer in --out to list in latest.json (repeatable)')
+    parser.add_argument('--node', action='store_true', help='Also download the pinned Node.js archives into --out')
     args = parser.parse_args()
     if not VERSION.fullmatch(args.version):
         parser.error('Version must look like 1.2.3 or 1.2.3-beta.1')
@@ -191,6 +209,8 @@ def main():
     print(f'Skillarium {args.version}: library formats {feed["format"]["min"]}-{feed["format"]["max"]}')
     for item in list(feed['engine'].values()) + list(feed['app'].values()):
         print(f'  {item["file"]}  {item["size"]} bytes')
+    if args.node:
+        fetch_node(args.out)
     return 0
 
 

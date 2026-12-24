@@ -3,7 +3,7 @@
 // is saved but not applied (see status); 5 the synchronization conflict changed.
 import { Bindings, bindingsLock } from './bindings.ts';
 import { explicitLibrary, resolveLibrary } from './config.ts';
-import { resolveConflicts, showConflicts } from './conflicts.ts';
+import { readResolution, resolveConflicts, showConflicts, type ConflictResolution } from './conflicts.ts';
 import { nothingConnected } from './installer.ts';
 import { gitPath } from './library.ts';
 import { waitForLock, type Lock } from './locks.ts';
@@ -43,7 +43,10 @@ Exit codes: 3 the last binding needs a global-access choice (JSON on stdout);
             4 the binding is saved but not applied (see status);
             5 the synchronization conflict changed; nothing was merged.`;
 
-export async function runProjects(output: Output, engine: string, given: string, args: string[]): Promise<number> {
+/** resolution: the choices for `resolve`, instead of a file with them. */
+export async function runProjects(
+  output: Output, engine: string, given: string, args: string[], resolution?: ConflictResolution,
+): Promise<number> {
   const [command = '', ...rest] = args;
   const range = Object.hasOwn(COMMANDS, command) ? COMMANDS[command]! : null;
   if (!range || rest.length < range[0] || rest.length > range[1]) {
@@ -76,7 +79,7 @@ export async function runProjects(output: Output, engine: string, given: string,
       case 'bind': return await bindings.bind(first, second, third);
       case 'unbind': return await bindings.unbind(first, second, third);
       case 'global': return await bindings.setGlobal(first, second);
-      case 'resolve': return await resolveConflicts(output, repo, first, bindings);
+      case 'resolve': return await resolveConflicts(output, repo, resolution ?? readResolution(first), bindings);
       case 'libraries': return await bindings.libraries();
       case 'order': return await bindings.order(rest);
       case 'prefer': return await bindings.prefer(first, second);

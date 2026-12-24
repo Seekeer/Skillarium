@@ -21,23 +21,11 @@ export interface HttpResponse {
   url: string;
 }
 
-export type Http = (request: HttpRequest) => Promise<HttpResponse>;
-
 /** No answer at all, unlike an error status. */
 export class NetworkFailure extends Failure {}
 export class TooLarge extends Failure {}
 
 const IDLE_TIMEOUT = 30_000;
-let implementation: Http = send;
-
-/** The app sends requests through Chromium, which knows proxy scripts of the system. */
-export function useHttp(next: Http): void {
-  implementation = next;
-}
-
-export function request(options: HttpRequest): Promise<HttpResponse> {
-  return implementation(options);
-}
 
 let certificates = false;
 function trustSystemCertificates(): void {
@@ -48,24 +36,39 @@ function trustSystemCertificates(): void {
   } catch { /* the bundled authorities stay */ }
 }
 
-let proxy: Promise<Record<string, string>> | null = null;
-async function proxySettings(): Promise<Record<string, string>> {
+interface ProxyVariables {
+  HTTP_PROXY?: string;
+  HTTPS_PROXY?: string;
+  NO_PROXY?: string;
+}
+
+let systemProxy: (url: string) => Promise<ProxyVariables> = windowsProxy;
+
+/** The app asks Chromium, which also reads the proxy scripts of the system. */
+export function useSystemProxy(resolve: (url: string) => Promise<ProxyVariables>): void {
+  systemProxy = resolve;
+}
+
+async function proxyFor(url: string): Promise<ProxyVariables> {
   const { env } = process;
-  const own: Record<string, string> = {};
-  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY']) {
+  const own: ProxyVariables = {};
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'] as const) {
     const value = env[name.toLowerCase()] || env[name];
     if (value) own[name] = value;
   }
-  if (own.HTTP_PROXY || own.HTTPS_PROXY || !windows) return own;
-  // The proxy of the Windows settings. A proxy script (PAC) is not read here.
-  try {
-    const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
-    const text = (await run(system32('reg.exe'), ['query', key])).stdout.toString('latin1');
-    return parseWindowsProxy(text);
-  } catch { return own; }
+  return own.HTTP_PROXY || own.HTTPS_PROXY ? own : systemProxy(url).catch(() => own);
 }
 
-export function parseWindowsProxy(text: string): Record<string, string> {
+let windowsSettings: Promise<ProxyVariables> | null = null;
+/** The proxy of the Windows settings; a proxy script (PAC) is not read here. */
+async function windowsProxy(): Promise<ProxyVariables> {
+  if (!windows) return {};
+  const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
+  windowsSettings ??= run(system32('reg.exe'), ['query', key]).then((result) => parseWindowsProxy(result.stdout.toString('latin1')));
+  return windowsSettings;
+}
+
+export function parseWindowsProxy(text: string): ProxyVariables {
   const value = (name: string): string => new RegExp(`^\\s*${name}\\s+REG_\\w+\\s+(.*?)\\s*$`, 'm').exec(text)?.[1] ?? '';
   const server = value('ProxyServer');
   if (Number(value('ProxyEnable')) !== 1 || !server) return {};
@@ -74,19 +77,18 @@ export function parseWindowsProxy(text: string): Record<string, string> {
     return single && !single.includes('://') ? `http://${single}` : single;
   };
   const direct = value('ProxyOverride').split(';').map((item) => item.trim()).filter((item) => item && item !== '<local>');
-  const result: Record<string, string> = { NO_PROXY: ['localhost', '127.0.0.1', '::1', ...direct].join(',') };
+  const result: ProxyVariables = { NO_PROXY: ['localhost', '127.0.0.1', '::1', ...direct].join(',') };
   if (pick('http')) result.HTTP_PROXY = pick('http');
   if (pick('https')) result.HTTPS_PROXY = pick('https');
   return result;
 }
 
-async function send(options: HttpRequest, redirects = 5): Promise<HttpResponse> {
-  proxy ??= proxySettings();
-  const proxyEnv = await proxy;
+export async function request(options: HttpRequest, redirects = 5): Promise<HttpResponse> {
+  const proxyEnv = await proxyFor(options.url);
   const url = new URL(options.url);
   const secure = url.protocol === 'https:';
   if (secure) trustSystemCertificates();
-  const agent = secure ? new https.Agent({ proxyEnv }) : new http.Agent({ proxyEnv });
+  const agent = secure ? new https.Agent({ proxyEnv: { ...proxyEnv } }) : new http.Agent({ proxyEnv: { ...proxyEnv } });
   const response = await new Promise<HttpResponse & { location: string }>((resolve, reject) => {
     const sent = (secure ? https : http).request(url, {
       method: options.method ?? 'GET',
@@ -123,7 +125,7 @@ async function send(options: HttpRequest, redirects = 5): Promise<HttpResponse> 
   const headers = { ...options.headers };
   // A token is meant for the server it was given to.
   if (next.origin !== url.origin) delete headers.Authorization;
-  return send({ ...options, url: next.href, headers }, redirects - 1);
+  return request({ ...options, url: next.href, headers }, redirects - 1);
 }
 
 /** A file or a document; any status but 200 is a Failure. */

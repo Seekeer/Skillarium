@@ -12,21 +12,42 @@ import { Failure, compareText, isFile, isObject, messageOf, readText, type Outpu
 /** The conflict is not the one that was shown; nothing was merged. */
 export const CHANGED = 5;
 
-interface Side {
+/** One version of a conflicting file; id is its Git object. */
+export interface ConflictSide {
   id: string;
   binary: boolean;
   text: string | null;
 }
 
-interface Choice {
+export interface ConflictFile {
   path: string;
-  take: string;
+  skill: string;
+  /** Null: the file is deleted on that side. */
+  mine: ConflictSide | null;
+  library: ConflictSide | null;
+}
+
+export interface ConflictReport {
+  state: 'ok' | 'conflict';
+  upstream: string | null;
+  files: ConflictFile[];
+}
+
+/** mine and library are the ids that were shown; the text belongs to take: 'edited'. */
+export interface ConflictChoice {
+  path: string;
+  take: 'mine' | 'library' | 'edited';
   mine: string | null;
   library: string | null;
   text?: string;
 }
 
-function side(bytes: Buffer, id: string): Side {
+export interface ConflictResolution {
+  upstream: string;
+  files: ConflictChoice[];
+}
+
+function side(bytes: Buffer, id: string): ConflictSide {
   let text: string | null = null;
   if (!bytes.includes(0)) try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { /* not text */ }
   return { id, binary: text === null, text };
@@ -65,38 +86,34 @@ function trialMerge<T>(
 
 export async function showConflicts(output: Output, repo: string): Promise<number> {
   const revisions = await divergedRevisions(output, repo);
-  const files = [];
+  const files: ConflictFile[] = [];
   const paths = revisions ? await trialMerge(output, repo, revisions.head, revisions.upstream, async (found) => found) : [];
   for (const file of paths) {
     const skill = /^skills\/([a-z0-9]+(?:-[a-z0-9]+)*)\//.exec(file)?.[1];
     if (!skill) throw new Failure(`Conflict outside skills/ needs manual Git resolution: ${file}`);
     // The local side is the working tree: the next synchronization commits it first.
     const local = path.join(repo, file);
-    let mine: Side | null = null;
+    let mine: ConflictSide | null = null;
     if (isFile(local)) mine = side(fs.readFileSync(local), await git(output, repo, ['hash-object', '--no-filters', '--', file]));
     const id = await objectId(repo, revisions!.upstream, file);
     files.push({ path: file, skill, mine, library: id ? side(await blob(output, repo, id), id) : null });
   }
-  output.json({ state: files.length ? 'conflict' : 'ok', upstream: revisions?.upstream ?? null, files });
+  const report: ConflictReport = { state: files.length ? 'conflict' : 'ok', upstream: revisions?.upstream ?? null, files };
+  output.json(report);
   return 0;
 }
 
-function parseRequest(file: string): { upstream: string; files: Choice[] } {
+export function readResolution(file: string): ConflictResolution {
   let request: unknown;
   try { request = JSON.parse(readText(file)); } catch { request = null; }
   if (!isObject(request) || typeof request.upstream !== 'string' || !Array.isArray(request.files) || !request.files.every(isObject)) {
     throw new Failure('Invalid resolution request.');
   }
-  return request as unknown as { upstream: string; files: Choice[] };
+  return request as unknown as ConflictResolution;
 }
 
-/**
- * Request: {upstream, files: [{path, take: mine|library|edited, mine, library, text}]}, where
- * mine and library are the object ids that were shown. The merge is published like any
- * client edit, through the proposal pull request.
- */
-export async function resolveConflicts(output: Output, repo: string, requestFile: string, bindings: Bindings): Promise<number> {
-  const request = parseRequest(requestFile);
+/** The merge is published like any client edit, through the proposal pull request. */
+export async function resolveConflicts(output: Output, repo: string, request: ConflictResolution, bindings: Bindings): Promise<number> {
   await assertWritable(repo);
   await assertAutomaticCommits(output, repo);
   await commitLocalChanges(output, repo);

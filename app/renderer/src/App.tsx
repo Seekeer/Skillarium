@@ -1,18 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import type { About, Answer, ConflictResolution, LibraryStatus, Selection, SkillsApi, Status, UpdateState } from '../../shared/api.ts';
 import {
   CELL_TEXT, INVOCATION, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
-  policyCaption, problems, sortRows, syncCaption, updateSummary,
-} from './model.js';
-import Resolver from './Resolver.jsx';
+  policyCaption, problems, sortRows, syncCaption, updateSummary, type Project, type ProjectEntry, type Row, type Sort,
+} from './model.ts';
+import Resolver, { type Conflict } from './Resolver.tsx';
 import mark from '../../../assets/brand/skillarium-icon.svg';
+
+declare global {
+  interface Window {
+    /** Exposed by main/preload.ts. */
+    skills: SkillsApi;
+  }
+}
 
 const api = window.skills;
 
+interface Notice {
+  tone: 'info' | 'warn' | 'error';
+  text: string;
+  details?: string[];
+}
+
+/** What is known about conflicts of one library. */
+type SyncCheck = (Conflict & { state: 'conflict' } | { state: 'ok'; title: string } | { state: 'error'; title: string; messages: string[] })
+  & { path: string };
+
 // Electron prefixes errors of the main process; the user needs only the reason.
-const reason = (error) => String(error?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+const reason = (error: unknown): string => String((error as Error | undefined)?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
 // Known failures of the client setup, said in plain words; the raw lines stay below.
-function explainConnect(messages) {
+function explainConnect(messages: string[]): string {
   const text = messages.join('\n');
   if (/answered 401|rejected the token/.test(text)) return 'Gitea не принял токен. Проверьте, что он скопирован целиком и не истёк.';
   if (/cannot write to/.test(text)) return 'У этого токена нет права записи в библиотеку. Попросите токен служебного бота или доступ на запись.';
@@ -27,32 +45,33 @@ function explainConnect(messages) {
 }
 
 const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
-const focusable = (root) => [...(root?.querySelectorAll(FOCUSABLE) || [])].filter((item) => !item.disabled);
+const focusable = (root: HTMLElement | null): HTMLElement[] => (
+  [...root?.querySelectorAll<HTMLElement & { disabled?: boolean }>(FOCUSABLE) ?? []].filter((item) => !item.disabled));
 
-function Modal({ title, children, onCancel }) {
-  const box = useRef(null);
+function Modal({ title, children, onCancel }: { title: string; children: ReactNode; onCancel: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
   // Focus starts on an enabled control of the dialog and returns where it was on close.
   useEffect(() => {
     const previous = document.activeElement;
-    (box.current?.querySelector('[data-autofocus]:not(:disabled)') || focusable(box.current)[0])?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
+    (box.current?.querySelector<HTMLElement>('[data-autofocus]:not(:disabled)') || focusable(box.current)[0])?.focus();
+    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, []);
   useEffect(() => {
-    const onKey = (event) => {
+    const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') { onCancel(); return; }
       if (event.key !== 'Tab') return;
       // Tab stays inside the dialog: the page behind it is not reachable.
       const items = focusable(box.current);
       if (!items.length) { event.preventDefault(); return; }
       const first = items[0];
-      const last = items[items.length - 1];
-      const inside = box.current.contains(document.activeElement);
+      const last = items.at(-1);
+      const inside = box.current?.contains(document.activeElement);
       if (!inside || (event.shiftKey && document.activeElement === first)) {
         event.preventDefault();
-        (event.shiftKey ? last : first).focus();
+        (event.shiftKey ? last : first)?.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
         event.preventDefault();
-        first.focus();
+        first?.focus();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -68,7 +87,14 @@ function Modal({ title, children, onCancel }) {
   );
 }
 
-function GlobalSwitch({ row, busy, onToggle }) {
+interface SwitchProps {
+  row: Row;
+  busy: boolean;
+  onToggle: () => void;
+}
+
+function GlobalSwitch({ row, busy, onToggle }: SwitchProps) {
+  if (!row.global) return null;
   const { enabled } = row.global;
   return (
     <div className="global-cell">
@@ -83,14 +109,15 @@ function GlobalSwitch({ row, busy, onToggle }) {
 
 // Where a skill present in several libraries comes from: the linked copy may be reset to
 // the order of the libraries, another copy may be chosen instead.
-function CopyChoice({ row, busy, onPrefer }) {
-  if (!row.inLibrary || row.copies.length < 2) return null;
+function CopyChoice({ row, busy, onPrefer }: { row: Row; busy: boolean; onPrefer: (name: string, choice: string) => void }) {
+  const { library } = row;
+  if (library === null || !row.inLibrary || row.copies.length < 2) return null;
   if (!row.active) {
     return (
       <div className="copy-choice">
         <span className="tag warn">не подключён: перекрыт {row.shadowedBy}</span>
         <button type="button" className="quiet small" disabled={busy}
-          aria-label={`Подключать ${row.name} из ${row.library}`} onClick={() => onPrefer(row.name, row.library)}>
+          aria-label={`Подключать ${row.name} из ${row.library}`} onClick={() => onPrefer(row.name, library)}>
           Подключать эту копию
         </button>
       </div>
@@ -111,7 +138,8 @@ function CopyChoice({ row, busy, onPrefer }) {
   );
 }
 
-function PolicySwitch({ row, busy, onToggle }) {
+function PolicySwitch({ row, busy, onToggle }: SwitchProps) {
+  if (!row.update) return null;
   const auto = row.update.policy === 'auto';
   return (
     <div className="global-cell" title={`Источник: ${row.update.source}`}>
@@ -124,15 +152,15 @@ function PolicySwitch({ row, busy, onToggle }) {
   );
 }
 
-const MARKED = new Set(['conflict', 'missing-skill', 'library-missing', 'library-unavailable']);
+const MARKED = new Set<ProjectEntry['state'] | 'none'>(['conflict', 'missing-skill', 'library-missing', 'library-unavailable']);
 
-function Socket({ row, project, entry, busy, onToggle }) {
+function Socket({ row, project, entry, busy, onToggle }: SwitchProps & { project: Project; entry: ProjectEntry | null }) {
   const state = entry ? entry.state : 'none';
   const blocked = busy || !project.available || Boolean(project.error) || (!row.inLibrary && !entry);
-  const label = `${row.label} в ${basename(project.path)}: ${entry ? CELL_TEXT[state] || state : 'не подключён'}`;
+  const label = `${row.label} в ${basename(project.path)}: ${entry ? CELL_TEXT[entry.state] : 'не подключён'}`;
   return (
     <button type="button" className="socket" data-state={state} aria-pressed={Boolean(entry)} aria-label={label}
-      title={entry ? `${CELL_TEXT[state] || state}. Нажмите, чтобы отключить` : 'Подключить к проекту'}
+      title={entry ? `${CELL_TEXT[entry.state]}. Нажмите, чтобы отключить` : 'Подключить к проекту'}
       disabled={blocked} onClick={onToggle}>
       <span className="socket-mark" aria-hidden="true">{MARKED.has(state) ? '!' : ''}</span>
     </button>
@@ -140,19 +168,19 @@ function Socket({ row, project, entry, busy, onToggle }) {
 }
 
 // One banner per library whose synchronization stopped or could not be checked.
-function SyncBanner({ sync, multiple, busy, onOpen }) {
+function SyncBanner({ sync, multiple, busy, onOpen }: { sync: SyncCheck; multiple: boolean; busy: boolean; onOpen: (conflict: Conflict) => void }) {
   const region = multiple ? `Синхронизация библиотеки ${sync.title}` : 'Синхронизация библиотеки';
   const which = multiple ? `библиотеки «${sync.title}»` : 'библиотеки';
   if (sync.state === 'error') {
     return (
       <div className="sync-banner" role="region" aria-label={region}>
         <p><strong>Не удалось проверить синхронизацию {which}.</strong></p>
-        {sync.messages?.length > 0 && <pre>{sync.messages.join('\n')}</pre>}
+        {sync.messages.length > 0 && <pre>{sync.messages.join('\n')}</pre>}
       </div>
     );
   }
   if (sync.state !== 'conflict') return null;
-  const names = conflictSkills(sync).map((name) => `«${name}»`).join(', ');
+  const names = conflictSkills(sync.files).map((name) => `«${name}»`).join(', ');
   return (
     <div className="sync-banner" role="region" aria-label={region}>
       <div>
@@ -161,23 +189,23 @@ function SyncBanner({ sync, multiple, busy, onOpen }) {
         <p className="sub">Обе версии сохранены. Пока вы не выберете итог, обновления скиллов этой библиотеки
           не приходят, а ваши правки в ней не публикуются.</p>
       </div>
-      <button type="button" className="primary" disabled={busy} onClick={onOpen}>Разобрать конфликт</button>
+      <button type="button" className="primary" disabled={busy} onClick={() => onOpen(sync)}>Разобрать конфликт</button>
     </div>
   );
 }
 
 // Connects this machine to a library in Gitea: the first one, or one more.
-function ConnectForm({ first, onConnected, onCancel }) {
+function ConnectForm({ first, onConnected, onCancel }: { first: boolean; onConnected: () => void; onCancel?: () => void }) {
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [folder, setFolder] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
-  const [failure, setFailure] = useState(null);
+  const [failure, setFailure] = useState<{ title: string; details: string[] } | null>(null);
   // The first library goes to the usual folder; the client setup names the folder of another one.
   useEffect(() => { if (first) api.defaultFolder().then((value) => setFolder((current) => current || value)); }, [first]);
 
-  async function submit(event) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     setWorking(true);
     setFailure(null);
@@ -185,7 +213,7 @@ function ConnectForm({ first, onConnected, onCancel }) {
       const result = await api.connect({ url, token, folder, name });
       if (result.code === 0) {
         setToken('');
-        onConnected(result);
+        onConnected();
       } else if (result.code === 2) {
         setFailure({ title: 'Проверьте поля формы.', details: result.messages });
       } else {
@@ -246,7 +274,7 @@ function ConnectForm({ first, onConnected, onCancel }) {
 }
 
 // First run, or no connected library is reachable.
-function Connect({ library, onConnected, onChoose }) {
+function Connect({ library, onConnected, onChoose }: { library: Selection; onConnected: () => void; onChoose: () => void }) {
   const offline = !library.override && library.libraries.length > 0;
   return (
     <main className="setup">
@@ -262,7 +290,7 @@ function Connect({ library, onConnected, onChoose }) {
   );
 }
 
-function UpdateBanner({ update }) {
+function UpdateBanner({ update }: { update: UpdateState | null }) {
   if (update?.state !== 'ready') return null;
   if (update.install === false) {
     return (
@@ -281,18 +309,28 @@ function UpdateBanner({ update }) {
 }
 
 const CHANNEL_TEXT = { stable: 'стабильный', beta: 'предварительные выпуски (beta)' };
-const OVERRIDE_TEXT = {
+const OVERRIDE_TEXT: Partial<Record<Selection['source'], string>> = {
   environment: 'Папка задана переменной окружения SKILLARIUM_LIBRARY',
   settings: 'Папка выбрана в приложении',
   development: 'Папка репозитория разработки',
 };
 
-function Settings({ library, libraries, update, onUpdate, onChooseLibrary, onResetLibrary, onClose }) {
-  const [about, setAbout] = useState(null);
+interface SettingsProps {
+  library: Selection;
+  libraries: LibraryStatus[];
+  update: UpdateState | null;
+  onUpdate: (update: UpdateState) => void;
+  onChooseLibrary: () => void;
+  onResetLibrary: () => void;
+  onClose: () => void;
+}
+
+function Settings({ library, libraries, update, onUpdate, onChooseLibrary, onResetLibrary, onClose }: SettingsProps) {
+  const [about, setAbout] = useState<About | null>(null);
   useEffect(() => { api.about().then(setAbout); }, []);
   const state = update?.state;
-  const canCheck = !['development', 'disabled', 'checking', 'downloading', 'ready'].includes(state);
-  const canInstall = state === 'ready' && update.install !== false;
+  const canCheck = !state || !['development', 'disabled', 'checking', 'downloading', 'ready'].includes(state);
+  const canInstall = state === 'ready' && update?.install !== false;
   const engine = about?.engine;
   return (
     <Modal title="Настройки" onCancel={onClose}>
@@ -323,7 +361,7 @@ function Settings({ library, libraries, update, onUpdate, onChooseLibrary, onRes
       <section className="settings-update" aria-labelledby="settings-update-title">
         <h3 id="settings-update-title">Обновление</h3>
         <p role="status" data-testid="update-summary">{updateSummary(update)}</p>
-        {checkedText(update?.checkedAt) && <p className="sub">{checkedText(update.checkedAt)}</p>}
+        {checkedText(update?.checkedAt) && <p className="sub">{checkedText(update?.checkedAt)}</p>}
         <p className="sub">Приложение проверяет обновления само раз в несколько часов и обновляет вместе с собой движок.</p>
       </section>
       <div className="modal-actions">
@@ -345,8 +383,16 @@ function Settings({ library, libraries, update, onUpdate, onChooseLibrary, onRes
 }
 
 // Connected libraries in priority order: a skill in several of them is linked from the higher one.
-function LibraryList({ libraries, busy, onMove, onDisconnect, onConnect }) {
-  const configured = libraries.filter((library) => library.configured !== false);
+interface LibraryListProps {
+  libraries: LibraryStatus[];
+  busy: boolean;
+  onMove: (library: LibraryStatus, delta: number) => void;
+  onDisconnect: (library: LibraryStatus) => void;
+  onConnect: () => void;
+}
+
+function LibraryList({ libraries, busy, onMove, onDisconnect, onConnect }: LibraryListProps) {
+  const configured = libraries.filter((library) => library.configured);
   return (
     <section className="libraries" aria-labelledby="libraries-title">
       <h2 id="libraries-title">Библиотеки</h2>
@@ -368,7 +414,7 @@ function LibraryList({ libraries, busy, onMove, onDisconnect, onConnect }) {
               {library.format?.readOnly && (
                 <span className="tag warn">формат {library.format.library}: правки не публикуются до обновления Skillarium</span>
               )}
-              {library.configured === false ? (
+              {!library.configured ? (
                 <span className="tag">выбрана только для приложения</span>
               ) : (
                 <div className="library-actions">
@@ -391,29 +437,29 @@ function LibraryList({ libraries, busy, onMove, onDisconnect, onConnect }) {
 }
 
 export default function App() {
-  const [library, setLibrary] = useState(null);
-  const [status, setStatus] = useState(null);
-  const [busy, setBusy] = useState(null);
-  const [notice, setNotice] = useState(null);
-  const [decision, setDecision] = useState(null);
-  const [removing, setRemoving] = useState(null);
-  const [syncs, setSyncs] = useState([]);
-  const [resolving, setResolving] = useState(null);
-  const [update, setUpdate] = useState(null);
+  const [library, setLibrary] = useState<Selection | null>(null);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [decision, setDecision] = useState<{ project: Project; entry: string; name: string; enabled: boolean } | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [syncs, setSyncs] = useState<SyncCheck[]>([]);
+  const [resolving, setResolving] = useState<(Conflict & { path: string }) | null>(null);
+  const [update, setUpdate] = useState<UpdateState | null>(null);
   const [settings, setSettings] = useState(false);
   const [filter, setFilter] = useState('');
-  const [sort, setSort] = useState({ column: 'skill', direction: 'ascending' });
-  const changeSort = (column) => setSort((current) => ({
+  const [sort, setSort] = useState<Sort>({ column: 'skill', direction: 'ascending' });
+  const changeSort = (column: string): void => setSort((current) => ({
     column, direction: current.column === column && current.direction === 'ascending' ? 'descending' : 'ascending',
   }));
-  const sortHeader = (column, label, subtitle) => (
+  const sortHeader = (column: string, label: ReactNode, subtitle?: string) => (
     <button type="button" className="sort-header" onClick={() => changeSort(column)}>
       {label} <span className="sort-arrow" aria-hidden="true">{sort.column === column ? (sort.direction === 'ascending' ? '↑' : '↓') : '↕'}</span>
       {subtitle && <span className="sub">{subtitle}</span>}
     </button>
   );
   const [connecting, setConnecting] = useState(false);
-  const [disconnecting, setDisconnecting] = useState(null);
+  const [disconnecting, setDisconnecting] = useState<{ library: LibraryStatus; refused: string[] | null } | null>(null);
   // Stable, so update events re-rendering the open window do not move the focus.
   const closeSettings = useCallback(() => setSettings(false), []);
   const closeConnecting = useCallback(() => setConnecting(false), []);
@@ -431,12 +477,13 @@ export default function App() {
       return;
     }
     setStatus(result.json);
-    const reachable = (result.json.libraries || [{ name: '', path: result.json.library, available: true }])
-      .filter((item) => item.available);
-    const answers = await Promise.all(reachable.map(async (item) => {
-      const conflicts = await api.conflicts(item.path).catch((error) => ({ code: 1, messages: [reason(error)] }));
-      if (conflicts.code === 0 && conflicts.json) return { ...conflicts.json, title: item.name, path: item.path };
-      return { state: 'error', messages: conflicts.messages, title: item.name, path: item.path };
+    const reachable = result.json.libraries.filter((item) => item.available);
+    const answers = await Promise.all(reachable.map(async ({ name: title, path }): Promise<SyncCheck> => {
+      const { code, json, messages } = await api.conflicts(path)
+        .catch((error: unknown) => ({ code: 1, json: null, messages: [reason(error)] }));
+      if (code !== 0 || !json) return { state: 'error', messages, title, path };
+      if (json.state === 'ok' || !json.upstream) return { state: 'ok', title, path };
+      return { state: 'conflict', upstream: json.upstream, files: json.files, title, path };
     }));
     setSyncs(answers);
   }, []);
@@ -451,7 +498,9 @@ export default function App() {
     return () => { clearInterval(timer); window.removeEventListener('focus', refresh); };
   }, [library, refresh]);
 
-  async function act(key, call, handle) {
+  async function act<T extends Answer | null>(
+    key: string, call: () => Promise<T>, handle: (result: NonNullable<T>) => void | Promise<void>,
+  ): Promise<void> {
     setBusy(key);
     setNotice(null);
     try {
@@ -465,7 +514,7 @@ export default function App() {
     }
   }
 
-  function report(result, unapplied) {
+  function report(result: Answer, unapplied?: string): void {
     if (result.code === 0) return;
     if (result.code === 4 && unapplied) setNotice({ tone: 'warn', text: unapplied });
     else setNotice({ tone: 'error', text: 'Действие не завершилось. Таблица показывает текущее состояние; подробности ниже.', details: result.messages });
@@ -483,52 +532,54 @@ export default function App() {
   }
 
   const libraries = status?.libraries || [];
-  const folderOf = (name) => libraries.find((item) => item.name === name)?.path || library?.base;
+  const folderOf = (name: string | null): string => libraries.find((item) => item.name === name)?.path || library?.base || '';
 
   // A copy other than the one linked globally is bound by its library ("owner/repo:name").
-  const bind = (project, row) => act(`${project.path}|${row.key}`,
-    () => (row.active ? api.bind(project.path, row.name) : api.bind(project.path, row.name, row.library)),
+  const bind = (project: Project, row: Row) => act(`${project.path}|${row.key}`,
+    () => (row.active || row.library === null ? api.bind(project.path, row.name) : api.bind(project.path, row.name, row.library)),
     (result) => report(result, `«${row.label}» добавлен в список «${basename(project.path)}», но не подключён: место занято. Подробности ниже.`));
 
-  const unbind = (project, entry, choice) => act(`${project.path}|${entry}`, () => api.unbind(project.path, entry, choice),
+  const unbind = (project: Project, entry: string, choice?: 'global' | 'library') => act(`${project.path}|${entry}`,
+    () => api.unbind(project.path, entry, choice),
     (result) => {
-      if (result.code === 3 && result.json) setDecision({ project, entry, name: result.json.skill || entry, global: result.json.global });
+      // The last project of a skill: the client asks where it stays available.
+      const question = result.code === 3 ? result.json as { skill: string; global: { enabled: boolean } } | null : null;
+      if (question) setDecision({ project, entry, name: question.skill, enabled: question.global.enabled });
       else report(result);
     });
 
-  const toggleGlobal = (row) => act(`global|${row.name}`, () => api.setGlobal(row.name, !row.global.enabled), (result) => report(result));
-  const togglePolicy = (row) => {
-    const wanted = row.update.policy === 'auto' ? 'confirm' : 'auto';
+  const toggleGlobal = (row: Row) => act(`global|${row.name}`, () => api.setGlobal(row.name, !row.global?.enabled), (result) => report(result));
+  const togglePolicy = (row: Row) => {
+    const wanted = row.update?.policy === 'auto' ? 'confirm' : 'auto';
     return act(`policy|${row.key}`, () => api.setPolicy(row.name, wanted === 'auto', folderOf(row.library)), async (result) => {
       if (result.code === 0) return;
       // A failed run may or may not have committed the switch: the library state decides what to say.
       const after = await api.status();
-      const update = after?.json?.skills?.find((skill) => skill.name === row.name
-        && (skill.library ?? null) === row.library)?.update;
+      const update = after.json?.skills.find((skill) => skill.name === row.name && skill.library === row.library)?.update;
       if (update?.policy === wanted && update.pending) {
         setNotice({ tone: 'warn', text: `Политика «${row.label}» изменена на этом компьютере и будет опубликована при следующей синхронизации.`, details: result.messages });
       } else report(result);
     });
   };
-  const prefer = (name, choice) => act(`prefer|${name}`, () => api.prefer(name, choice), (result) => {
+  const prefer = (name: string, choice: string) => act(`prefer|${name}`, () => api.prefer(name, choice), (result) => {
     if (result.code === 0) {
       setNotice({ tone: 'info', text: choice === 'auto'
         ? `«${name}» снова подключается из библиотеки, которая выше в списке.`
         : `«${name}» теперь подключается из библиотеки «${choice}» на этом компьютере.` });
     } else report(result);
   });
-  const move = (item, delta) => {
+  const move = (item: LibraryStatus, delta: number) => {
     const names = moveLibrary(libraries, item.name, delta);
     if (!names) return undefined;
     return act('order', () => api.order(names), (result) => report(result));
   };
-  const disconnect = (item, force) => {
+  const disconnect = (item: LibraryStatus, force: boolean): void => {
     setDisconnecting(null);
-    act(`disconnect|${item.name}`, () => api.disconnect(item.name, force), (result) => {
+    void act(`disconnect|${item.name}`, () => api.disconnect(item.name, force), (result) => {
       if (result.code === 0) {
         setNotice({ tone: 'info', text: `Библиотека «${item.name}» отключена. Её клон остался в ${item.path}.` });
         // Without libraries the app offers to connect one again.
-        api.library().then(setLibrary);
+        void api.library().then(setLibrary);
       } else {
         // The engine says why (unpublished changes); the dialog offers to disconnect anyway.
         setDisconnecting({ library: item, refused: result.messages });
@@ -542,12 +593,11 @@ export default function App() {
   };
   const register = () => act('register', () => api.register(),
     (result) => report(result, 'Проект добавлен, но часть скиллов из его списка не подключена. Подробности ниже.'));
-  const resolve = (request) => {
-    const { path } = resolving;
+  const resolve = (path: string, request: ConflictResolution): void => {
     setResolving(null);
-    act('resolve', () => api.resolve(path, request), (result) => {
+    void act('resolve', () => api.resolve(path, request), (result) => {
       if (result.code === 0) {
-        setNotice({ tone: 'info', text: result.json?.published
+        setNotice({ tone: 'info', text: (result.json as { published: boolean } | null)?.published
           ? 'Конфликт разрешён. Итог отправлен в общую библиотеку запросом на слияние и попадёт в неё после автоматических проверок.'
           : 'Конфликт разрешён и сохранён здесь. В общую библиотеку итог отправится при следующей синхронизации.' });
       } else if (result.code === 5) {
@@ -581,7 +631,7 @@ export default function App() {
             </div>
             <p className="library">
               {multiple ? 'Библиотеки' : 'Библиотека'}:{' '}
-              <span title={libraries.map((item) => item.path).join('\n') || library.base}>
+              <span title={libraries.map((item) => item.path).join('\n') || library.base || ''}>
                 {libraries.length ? libraries.map((item) => item.name).join(', ') : library.base}
               </span>
             </p>
@@ -598,7 +648,8 @@ export default function App() {
       </header>
 
       {syncs.map((sync) => (
-        <SyncBanner key={sync.path} sync={sync} multiple={multiple} busy={Boolean(busy)} onOpen={() => setResolving(sync)} />
+        <SyncBanner key={sync.path} sync={sync} multiple={multiple} busy={Boolean(busy)}
+          onOpen={(conflict) => setResolving({ ...conflict, path: sync.path })} />
       ))}
       <UpdateBanner update={update} />
 
@@ -620,7 +671,7 @@ export default function App() {
       {notice && (
         <div className={`notice ${notice.tone}`} role="alert">
           <p>{notice.text}</p>
-          {notice.details?.length > 0 && <pre>{notice.details.join('\n')}</pre>}
+          {notice.details && notice.details.length > 0 && <pre>{notice.details.join('\n')}</pre>}
           <button type="button" className="quiet" onClick={() => setNotice(null)}>Скрыть</button>
         </div>
       )}
@@ -666,7 +717,7 @@ export default function App() {
                     </th>
                     <td className="library-col">{row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0])}</td>
                     <td className="invocation-col">
-                      {INVOCATION[row.invocation] && (
+                      {row.invocation && (
                         <span className="tag invocation" data-invocation={row.invocation} title={INVOCATION[row.invocation].hint}>
                           {INVOCATION[row.invocation].text}
                         </span>
@@ -741,7 +792,7 @@ export default function App() {
       {decision && (
         <Modal title={`Отключить «${decision.name}» от последнего проекта?`} onCancel={() => setDecision(null)}>
           <p>После этого «{decision.name}» не останется ни в одном проекте. Сейчас глобальный доступ
-            {decision.global.enabled ? ' включён' : ' выключен'}. Где скилл должен быть доступен дальше?</p>
+            {decision.enabled ? ' включён' : ' выключен'}. Где скилл должен быть доступен дальше?</p>
           <div className="choices">
             <button type="button" className="choice" onClick={() => { const d = decision; setDecision(null); unbind(d.project, d.entry, 'global'); }}>
               <strong>Доступен глобально</strong>
@@ -758,7 +809,8 @@ export default function App() {
         </Modal>
       )}
 
-      {resolving && <Resolver sync={multiple ? resolving : { ...resolving, title: '' }} onCancel={() => setResolving(null)} onApply={resolve} />}
+      {resolving && <Resolver sync={multiple ? resolving : { ...resolving, title: '' }} onCancel={() => setResolving(null)}
+        onApply={(request) => resolve(resolving.path, request)} />}
 
       {settings && (
         <Settings library={library} libraries={libraries} update={update} onUpdate={setUpdate} onClose={closeSettings}

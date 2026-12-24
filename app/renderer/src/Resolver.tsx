@@ -1,17 +1,36 @@
 // Three-pane merge in the spirit of WinMerge: both versions aligned on top, the editable result below.
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { PICKS, alignBlocks, conflictSkills, editSegments, initialSegments, lines, segmentText } from './model.js';
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { ConflictFile, ConflictResolution } from '../../shared/api.ts';
+import {
+  PICKS, alignBlocks, conflictSkills, editSegments, initialSegments, lines, segmentText, type Block, type DiffBlock, type Side,
+} from './model.ts';
 import './merge.css';
 
+/** A stopped synchronization of one library; the title is empty when there is only one. */
+export interface Conflict {
+  title: string;
+  upstream: string;
+  files: ConflictFile[];
+}
+
+type Mark = Side | 'edited';
+
+/** The result chosen so far: a side of a whole file, or a segment and its origin per difference. */
+interface FileState {
+  take: 'mine' | 'library' | null;
+  segments: string[];
+  status: Partial<Record<number, Mark>>;
+}
+
 const LINE = 20;
-const STATUS = {
+const STATUS: Record<Mark, string> = {
   mine: 'левая',
   library: 'правая',
   'mine-library': 'обе, левая первой',
   'library-mine': 'обе, правая первой',
   edited: 'правка вручную',
 };
-const KEYS = [
+const KEYS: [string, string][] = [
   ['Alt+↑ / Alt+↓', 'предыдущее / следующее различие'],
   ['Alt+Home / Alt+End', 'первое / последнее различие'],
   ['Alt+← / Alt+→', 'взять левую / правую'],
@@ -23,41 +42,49 @@ const KEYS = [
 ];
 
 // Deleted and binary files have no lines to align; they are taken as a whole.
-const wholeFile = (file) => !file.mine || !file.library || file.mine.binary || file.library.binary;
-const trailingNewline = (file) => Boolean(file.mine?.text?.endsWith('\n') || file.library?.text?.endsWith('\n'));
-const diffsOf = (blocks) => blocks.filter((block) => block.type === 'diff');
-const fileName = (file) => file.path.slice(`skills/${file.skill}/`.length);
+const wholeFile = (file: ConflictFile): boolean => !file.mine || !file.library || file.mine.binary || file.library.binary;
+const trailingNewline = (file: ConflictFile): boolean => Boolean(file.mine?.text?.endsWith('\n') || file.library?.text?.endsWith('\n'));
+const diffsOf = (blocks: Block[]): DiffBlock[] => blocks.filter((block) => block.type === 'diff');
+const fileName = (file: ConflictFile): string => file.path.slice(`skills/${file.skill}/`.length);
 
 // The shared version decides the line ending when the sides disagree.
-const lineEnding = (file) => ((file.library ?? file.mine)?.text?.includes('\r\n') ? '\r\n' : '\n');
+const lineEnding = (file: ConflictFile): string => ((file.library ?? file.mine)?.text?.includes('\r\n') ? '\r\n' : '\n');
 
-function resultText(file, state) {
+function resultText(file: ConflictFile, state: FileState): string {
   let text = state.segments.join('');
   if (!trailingNewline(file) && text.endsWith('\n')) text = text.slice(0, -1);
   return lineEnding(file) === '\n' ? text : text.replace(/\n/g, '\r\n');
 }
 
-function resolved(file, state, blocks) {
-  if (!state) return false;
+function resolved(file: ConflictFile, state: FileState, blocks: Block[]): boolean {
   if (wholeFile(file)) return Boolean(state.take);
   return diffsOf(blocks).every((block) => state.status[block.index]);
 }
 
-function resolution(file, state) {
+function resolution(file: ConflictFile, state: FileState): ConflictResolution['files'][number] {
   const base = { path: file.path, mine: file.mine?.id ?? null, library: file.library?.id ?? null };
-  if (wholeFile(file)) return { ...base, take: state.take };
+  // Applying is possible only once every file has its result.
+  if (wholeFile(file)) return { ...base, take: state.take! };
   const text = resultText(file, state);
   // An untouched side is taken byte for byte rather than rebuilt from lines.
-  if (text === file.mine.text) return { ...base, take: 'mine' };
-  if (text === file.library.text) return { ...base, take: 'library' };
+  if (text === file.mine?.text) return { ...base, take: 'mine' };
+  if (text === file.library?.text) return { ...base, take: 'library' };
   return { ...base, take: 'edited', text };
 }
 
-function Keys({ children }) {
+function Keys({ children }: { children: ReactNode }) {
   return <kbd className="keys">{children}</kbd>;
 }
 
-function Action({ label, keys, onClick, disabled, pressed }) {
+interface ActionProps {
+  label: string;
+  keys: string;
+  onClick: () => void;
+  disabled?: boolean;
+  pressed?: boolean;
+}
+
+function Action({ label, keys, onClick, disabled, pressed }: ActionProps) {
   return (
     <button type="button" className="action" disabled={disabled} aria-pressed={pressed}
       onClick={onClick}>
@@ -66,8 +93,15 @@ function Action({ label, keys, onClick, disabled, pressed }) {
   );
 }
 
-function DiffPanes({ blocks, status, current, onSelect }) {
-  const scroller = useRef(null);
+interface DiffPanesProps {
+  blocks: Block[];
+  status: FileState['status'];
+  current: number;
+  onSelect: (index: number) => void;
+}
+
+function DiffPanes({ blocks, status, current, onSelect }: DiffPanesProps) {
+  const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => {
     scroller.current?.querySelector(`[data-block="${current}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [current]);
@@ -124,35 +158,44 @@ function DiffPanes({ blocks, status, current, onSelect }) {
 }
 
 // A plain textarea over a layer of line backgrounds that show where each result line came from.
-function ResultEditor({ file, blocks, state, current, onEdit, onSelect }) {
-  const area = useRef(null);
+interface ResultEditorProps {
+  file: ConflictFile;
+  blocks: Block[];
+  state: FileState;
+  current: number;
+  onEdit: (text: string) => void;
+  onSelect: (index: number) => void;
+}
+
+function ResultEditor({ file, blocks, state, current, onEdit, onSelect }: ResultEditorProps) {
+  const area = useRef<HTMLTextAreaElement>(null);
   const [scroll, setScroll] = useState(0);
   const text = state.segments.join('');
   // Each line takes the look of the segment its first character belongs to.
-  const segmentLook = (index) => {
-    const block = blocks[index];
+  const segmentLook = (index: number): { kind: string; isCurrent: boolean } => {
+    const block = blocks[index]!;
     if (block.type === 'same') return { kind: 'same', isCurrent: false };
     const choice = state.status[block.index];
     return { kind: choice ? `from-${choice}` : 'unresolved', isCurrent: block.index === current };
   };
-  const starts = [];
+  const starts: number[] = [];
   let offset = 0;
   for (const segment of state.segments) { starts.push(offset); offset += segment.length; }
-  const lineOf = (position) => text.slice(0, position).split('\n').length - 1;
+  const lineOf = (position: number): number => text.slice(0, position).split('\n').length - 1;
   const textLines = text.split('\n');
-  const rows = [];
+  const rows: { kind: string; isCurrent: boolean }[] = [];
   let lineStart = 0;
   for (const line of textLines) {
-    const index = state.segments.findIndex((segment, i) => starts[i] <= lineStart && lineStart < starts[i] + segment.length);
+    const index = state.segments.findIndex((segment, i) => starts[i]! <= lineStart && lineStart < starts[i]! + segment.length);
     rows.push(index === -1 ? { kind: 'same', isCurrent: false } : segmentLook(index));
     lineStart += line.length + 1;
   }
   // A difference whose result is empty is marked by a line between its neighbours.
-  const gaps = state.segments.flatMap((segment, index) => (segment === '' && blocks[index].type === 'diff'
-    ? [{ ...segmentLook(index), at: lineOf(starts[index]), key: index }] : []));
+  const gaps = state.segments.flatMap((segment, index) => (segment === '' && blocks[index]!.type === 'diff'
+    ? [{ ...segmentLook(index), at: lineOf(starts[index]!), key: index }] : []));
   const total = textLines.length;
 
-  const startLine = (blockIndex) => {
+  const startLine = (blockIndex: number): number => {
     const position = blocks.findIndex((block) => block.type === 'diff' && block.index === blockIndex);
     return state.segments.slice(0, position).join('').split('\n').length - 1;
   };
@@ -164,13 +207,14 @@ function ResultEditor({ file, blocks, state, current, onEdit, onSelect }) {
   }, [current, file.path]);
 
   // Moving the caret into a difference makes it the current one.
-  const follow = () => {
+  const follow = (): void => {
     const caret = area.current?.selectionStart ?? 0;
     let offset = 0;
     for (const [index, segment] of state.segments.entries()) {
       offset += segment.length;
       if (caret < offset || index === state.segments.length - 1) {
-        if (blocks[index].type === 'diff') onSelect(blocks[index].index);
+        const block = blocks[index]!;
+        if (block.type === 'diff') onSelect(block.index);
         return;
       }
     }
@@ -214,17 +258,17 @@ function ResultEditor({ file, blocks, state, current, onEdit, onSelect }) {
   );
 }
 
-function WholeFile({ file, state }) {
-  const side = (key, title) => {
+function WholeFile({ file, state }: { file: ConflictFile; state: FileState }) {
+  const side = (key: 'mine' | 'library', title: string) => {
     const version = file[key];
-    let body;
+    let body: ReactNode;
     if (!version) body = <p className="version-note">Файл удалён</p>;
     else if (version.binary) body = <p className="version-note">Двоичный файл, показать нельзя</p>;
     else body = <pre className="version-text">{lines(version.text).join('\n')}</pre>;
     return <section className="whole-side" aria-label={title}><h4>{title}</h4>{body}</section>;
   };
-  const chosen = state?.take;
-  const describe = (take) => {
+  const chosen = state.take;
+  const describe = (take: FileState['take']): string => {
     if (!take) return 'не выбран';
     const version = file[take];
     return version ? `версия ${take === 'mine' ? 'слева' : 'справа'}` : 'файл удаляется';
@@ -244,99 +288,114 @@ function WholeFile({ file, state }) {
   );
 }
 
-export default function Resolver({ sync, onCancel, onApply }) {
+interface ResolverProps {
+  sync: Conflict;
+  onCancel: () => void;
+  onApply: (request: ConflictResolution) => void;
+}
+
+export default function Resolver({ sync, onCancel, onApply }: ResolverProps) {
   const files = sync.files;
-  const [selected, setSelected] = useState(files[0].path);
+  const [selected, setSelected] = useState(files[0]!.path);
   const blocksByPath = useMemo(() => Object.fromEntries(files.map((file) => [file.path,
-    wholeFile(file) ? [] : alignBlocks(file.mine.text, file.library.text)])), [files]);
-  const [states, setStates] = useState(() => Object.fromEntries(files.map((file) => [file.path,
-    wholeFile(file) ? { take: null } : { segments: initialSegments(blocksByPath[file.path]), status: {} }])));
-  const [currents, setCurrents] = useState({});
+    wholeFile(file) ? [] : alignBlocks(file.mine?.text, file.library?.text)])), [files]);
+  const [states, setStates] = useState<Record<string, FileState>>(() => Object.fromEntries(files.map((file) => [file.path,
+    { take: null, segments: initialSegments(blocksByPath[file.path]!), status: {} }])));
+  const [currents, setCurrents] = useState<Record<string, number>>({});
   const [touched, setTouched] = useState(false);
 
   const fileIndex = files.findIndex((item) => item.path === selected);
-  const file = files[fileIndex];
-  const blocks = blocksByPath[file.path];
+  const file = files[fileIndex]!;
+  const blocks = blocksByPath[file.path]!;
   const diffs = diffsOf(blocks);
-  const state = states[file.path];
+  const state = states[file.path]!;
   const whole = wholeFile(file);
   const current = currents[file.path] ?? 0;
-  const done = files.filter((item) => resolved(item, states[item.path], blocksByPath[item.path])).length;
+  const isResolved = (item: ConflictFile): boolean => resolved(item, states[item.path]!, blocksByPath[item.path]!);
+  const done = files.filter(isResolved).length;
   const ready = done === files.length;
 
-  const change = (update) => { setTouched(true); setStates((old) => ({ ...old, [file.path]: update(old[file.path]) })); };
-  const select = (index) => setCurrents((old) => ({ ...old, [file.path]: Math.max(0, Math.min(diffs.length - 1, index)) }));
-  const position = (index) => blocks.findIndex((block) => block.type === 'diff' && block.index === index);
+  const change = (update: (old: FileState) => FileState): void => {
+    setTouched(true);
+    setStates((old) => ({ ...old, [file.path]: update(old[file.path]!) }));
+  };
+  const select = (index: number): void => setCurrents((old) => ({ ...old, [file.path]: Math.max(0, Math.min(diffs.length - 1, index)) }));
+  const position = (index: number): number => blocks.findIndex((block) => block.type === 'diff' && block.index === index);
 
-  const take = (pick, index = current) => {
+  const take = (pick: Side): void => {
     if (whole) {
-      if (pick === 'mine' || pick === 'library') change(() => ({ take: pick }));
+      if (pick === 'mine' || pick === 'library') change((old) => ({ ...old, take: pick }));
       return;
     }
-    const block = blocks[position(index)];
+    const index = current;
+    const block = diffs[index]!;
     const status = { ...state.status, [index]: pick };
     change((old) => {
       const segments = [...old.segments];
       segments[position(index)] = segmentText(PICKS[pick](block));
-      return { segments, status: { ...old.status, [index]: pick } };
+      return { ...old, segments, status: { ...old.status, [index]: pick } };
     });
     // Move on to the next difference still waiting for a choice, as merge tools do.
     const next = diffs.find((item) => item.index > index && !status[item.index]);
     if (next) select(next.index);
   };
-  const reset = () => {
-    if (whole) { change(() => ({ take: null })); return; }
-    const block = blocks[position(current)];
+  const reset = (): void => {
+    if (whole) { change((old) => ({ ...old, take: null })); return; }
+    const block = diffs[current]!;
     change((old) => {
       const segments = [...old.segments];
       segments[position(current)] = segmentText(block.left);
       const status = { ...old.status };
       delete status[current];
-      return { segments, status };
+      return { ...old, segments, status };
     });
   };
-  const takeAll = (pick) => {
+  const takeAll = (pick: 'mine' | 'library'): void => {
     if (whole) { take(pick); return; }
-    change(() => ({
+    change((old) => ({
+      ...old,
       segments: blocks.map((block) => segmentText(block.type === 'same' ? block.lines : PICKS[pick](block))),
       status: Object.fromEntries(diffs.map((block) => [block.index, pick])),
     }));
   };
-  const edit = (text) => change((old) => {
+  const edit = (text: string): void => change((old) => {
     const result = editSegments(old.segments, text);
     const status = { ...old.status };
-    for (const index of result.touched) if (blocks[index].type === 'diff') status[blocks[index].index] = 'edited';
-    return { segments: result.segments, status };
+    for (const index of result.touched) {
+      const block = blocks[index]!;
+      if (block.type === 'diff') status[block.index] = 'edited';
+    }
+    return { ...old, segments: result.segments, status };
   });
-  const openFile = (index) => setSelected(files[(index + files.length) % files.length].path);
-  const apply = () => onApply({ upstream: sync.upstream, files: files.map((item) => resolution(item, states[item.path])) });
+  const openFile = (index: number): void => setSelected(files[(index + files.length) % files.length]!.path);
+  const apply = (): void => onApply({ upstream: sync.upstream, files: files.map((item) => resolution(item, states[item.path]!)) });
   const fileDone = resolved(file, state, blocks);
   // Only this file is left (or nothing is): its button saves everything, there is no next file.
   const lastToResolve = done - (fileDone ? 1 : 0) >= files.length - 1;
   // Applying a file moves on to the next one still waiting; the last one saves everything.
-  const applyFile = () => {
+  const applyFile = (): void => {
     if (ready) { apply(); return; }
     if (!fileDone) return;
     const order = [...files.slice(fileIndex + 1), ...files.slice(0, fileIndex)];
-    const next = order.find((item) => !resolved(item, states[item.path], blocksByPath[item.path]));
+    const next = order.find((item) => !isResolved(item));
     if (next) setSelected(next.path);
   };
-  const cancel = () => {
+  const cancel = (): void => {
     if (!touched || window.confirm('Закрыть разбор? Сделанный выбор будет потерян, файлы не изменятся.')) onCancel();
   };
 
-  const box = useRef(null);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.focus(); }, []);
   useEffect(() => {
-    const onKey = (event) => {
+    const onKey = (event: KeyboardEvent): void => {
       const { key, altKey, ctrlKey, shiftKey } = event;
-      let action = null;
+      let action: (() => void) | undefined;
       if (key === 'Escape') action = cancel;
       else if (ctrlKey && !altKey && key === 'Enter') action = applyFile;
       else if (altKey && ctrlKey && key === 'ArrowLeft') action = () => takeAll('mine');
       else if (altKey && ctrlKey && key === 'ArrowRight') action = () => takeAll('library');
       else if (altKey && !ctrlKey) {
-        action = {
+        const actions: Partial<Record<string, () => void>> = {
           ArrowLeft: () => take(shiftKey ? 'mine-library' : 'mine'),
           ArrowRight: () => take(shiftKey ? 'library-mine' : 'library'),
           ArrowDown: () => select(current + 1),
@@ -346,7 +405,8 @@ export default function Resolver({ sync, onCancel, onApply }) {
           Backspace: reset,
           PageDown: () => openFile(fileIndex + 1),
           PageUp: () => openFile(fileIndex - 1),
-        }[key];
+        };
+        action = actions[key];
       }
       if (!action) return;
       event.preventDefault();
@@ -369,11 +429,11 @@ export default function Resolver({ sync, onCancel, onApply }) {
             только после «Применить всё».</p>
         </header>
         <nav className="merge-files" aria-label="Файлы с конфликтом">
-          {conflictSkills(sync).map((name) => (
+          {conflictSkills(files).map((name) => (
             <div key={name}>
               <h3>{name}</h3>
               {files.filter((item) => item.skill === name).map((item) => {
-                const ok = resolved(item, states[item.path], blocksByPath[item.path]);
+                const ok = isResolved(item);
                 return (
                   <button type="button" key={item.path} aria-current={item.path === selected ? 'true' : undefined}
                     className={`file-tab${item.path === selected ? ' active' : ''}${ok ? ' done' : ''}`}
