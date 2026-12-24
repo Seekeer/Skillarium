@@ -286,7 +286,7 @@ function Install-Node {
     [IO.Directory]::CreateDirectory($runtime) | Out-Null
     $part = Join-Path $runtime "$name.zip.part"
     $incoming = Join-Path $runtime '.incoming'
-    # Not Remove-Item: in Windows PowerShell 5.1 it does not find files under 8.3 names.
+    # Not Remove-Item: Windows PowerShell 5.1 fails on paths with 8.3 names (C:\Users\LONGNA~1).
     Get-ChildItem -LiteralPath $runtime -Filter '*.part' | Where-Object { $_.Name -ne "$name.zip.part" } | ForEach-Object { [IO.File]::Delete($_.FullName) }
     if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
     $refusal = "Skillarium $Version needs Node.js $node, which {0}. Nothing changed; the next self-update tries again."
@@ -463,7 +463,7 @@ function Invoke-Install {
     if (-not (Install-Node $feed.Version)) { throw "Skillarium $($feed.Version) cannot run here; nothing installed." }
     Set-Current $feed.Version
     Write-Text (Join-Path $root 'channel') $channel
-    Remove-Item -LiteralPath (Join-Path $root 'skip') -Force -ErrorAction SilentlyContinue
+    [IO.File]::Delete((Join-Path $root 'skip')) # not Remove-Item, see Install-Node
     Install-Command
     Remove-OldVersions
     Write-Output "INSTALLED: Skillarium $($feed.Version) in $(Join-Path $root 'current')"

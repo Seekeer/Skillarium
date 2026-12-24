@@ -247,8 +247,9 @@ class EngineInstall:
         self.assertEqual(self.installed(), ['0.2.3', '0.2.4', '0.3.0'])
         # The release that could not start is no obstacle for a rollback.
         self.assertIn('ROLLED BACK: Skillarium 0.2.4 -> 0.2.3', self.run_skillarium('rollback'))
+        self.assertIn('INSTALLED: Skillarium 0.2.4', self.run_skillarium('install', '--version', '0.2.4'))
         self.serve_node('0.3.0', archive)
-        self.assertIn('UPDATED: Skillarium 0.2.3 -> 0.3.0', self.run_skillarium('self-update'))
+        self.assertIn('UPDATED: Skillarium 0.2.4 -> 0.3.0', self.run_skillarium('self-update'))
         self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
 
     def test_a_node_that_does_not_start_is_kept_packed_and_tried_again(self):
