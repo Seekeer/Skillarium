@@ -75,7 +75,7 @@ test('an engine without its Node.js waits in versions while an older one can wor
     const home = path.join(root, 'home');
     const current = path.join(home, 'current');
     await deployBundledEngine(bundle(root, '0.2.3'), home);
-    const next = bundle(root, '0.3.0', '99.0.0');
+    const next = bundle(root, '0.3.0', process.version.slice(1));
     assert.strictEqual(await deployBundledEngine(next, home), false);
     assert.strictEqual(versionOf(current), '0.2.3');
     assert.strictEqual(versionOf(path.join(home, 'versions', '0.3.0')), '0.3.0');
@@ -83,10 +83,14 @@ test('an engine without its Node.js waits in versions while an older one can wor
     const lock = tryLock(path.join(home, '.lock'))!;
     await assert.rejects(deployBundledEngine(next, home), /Another Skillarium update/);
     lock.release();
-    // Node.js arrived: the same call makes the engine current.
-    const folder = path.join(home, 'runtime', 'node-v99.0.0');
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, process.platform === 'win32' ? 'node.exe' : 'node'), '');
+    // A Node.js that does not start, or is another one, is none.
+    const program = path.join(home, 'runtime', `node-${process.version}`, process.platform === 'win32' ? 'node.exe' : 'node');
+    fs.mkdirSync(path.dirname(program), { recursive: true });
+    fs.writeFileSync(program, 'This is not a program.', { mode: 0o755 });
+    assert.strictEqual(await deployBundledEngine(next, home), false);
+    assert.strictEqual(versionOf(current), '0.2.3');
+    // The right one arrived: the same call makes the engine current.
+    fs.copyFileSync(process.execPath, program);
     assert.strictEqual(await deployBundledEngine(next, home), true);
     assert.strictEqual(versionOf(current), '0.3.0');
     // Nothing is installed yet: there is nothing to keep working, so the engine is current at once.
@@ -135,6 +139,13 @@ test('the app brings Node.js itself, over several starts, and then switches', as
     const next = bundle(root, '0.3.0', process.version.slice(1));
     fs.writeFileSync(path.join(next, 'client', 'runtime.txt'),
       `node ${process.version.slice(1)}\n${suffix} ${crypto.createHash('sha256').update(archive).digest('hex')}\n`);
+    // The place of the download cannot be written: a refusal like any other, not the end of the app.
+    const blocked = path.join(home, 'runtime', `${file}.part`);
+    fs.mkdirSync(blocked, { recursive: true });
+    await assert.rejects(deployBundledEngine(next, home, true), /cannot be downloaded \(Cannot write .*\.part: E/);
+    assert.strictEqual(versionOf(current), '0.2.3');
+    fs.rmdirSync(blocked);
+    starts.length = 0;
     await assert.rejects(deployBundledEngine(next, home, true), /Skillarium 0\.3\.0 needs Node\.js .* cannot be downloaded/);
     assert.strictEqual(versionOf(current), '0.2.3');
     const part = fs.statSync(path.join(home, 'runtime', `${file}.part`)).size;

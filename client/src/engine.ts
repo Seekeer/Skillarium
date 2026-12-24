@@ -159,10 +159,27 @@ export function readRuntime(engine: string): Runtime | null {
   return { version, folder: `node-${version}`, archive: sha256 ? { name: `node-${version}-${suffix}`, sha256 } : null };
 }
 
-/** Whether an engine can run here: its Node.js is in place, which it is only after it has started once. */
-export function hasRuntime(home: string, engine: string): boolean {
+const runtimeProgram = (home: string, runtime: Runtime): string => (
+  path.join(home, 'runtime', runtime.folder, windows ? 'node.exe' : 'node'));
+
+/** Whether the Node.js of an engine is in place: enough for the engine that is current already. */
+function hasRuntime(home: string, engine: string): boolean {
   const runtime = process.env.SKILLARIUM_NODE ? null : readRuntime(engine);
-  return !runtime || isFile(path.join(home, 'runtime', runtime.folder, windows ? 'node.exe' : 'node'));
+  return !runtime || isFile(runtimeProgram(home, runtime));
+}
+
+/** The version a program prints, or why it does not. */
+async function askVersion(program: string): Promise<string> {
+  try {
+    const { code, stdout } = await run(program, ['--version']);
+    return stdout.toString('utf8').trim() || `exit code ${code}`;
+  } catch (error) { return messageOf(error); }
+}
+
+/** Whether the Node.js of an engine starts here now: asked before every switch to another engine. */
+async function startsRuntime(home: string, engine: string): Promise<boolean> {
+  const runtime = process.env.SKILLARIUM_NODE ? null : readRuntime(engine);
+  return !runtime || await askVersion(runtimeProgram(home, runtime)) === runtime.version;
 }
 
 /**
@@ -171,10 +188,10 @@ export function hasRuntime(home: string, engine: string): boolean {
  * The files in runtime/ are the same for the last version of 0.2.x, which updates to this one:
  *   <archive>.part   a download, continued by the next run; whole, it stays until Node.js starts
  *   .incoming        being unpacked; left by a run that was killed and replaced by the next one
- *   node-v<version>  the program started here
+ *   node-v<version>  the program started here; one that no longer does (damaged, forbidden) is replaced
  */
 export async function ensureRuntime(output: Output, home: string, engine: string): Promise<boolean> {
-  if (hasRuntime(home, engine)) return true;
+  if (await startsRuntime(home, engine)) return true;
   const runtime = readRuntime(engine)!;
   const name = `Skillarium ${versionOf(engine)}`;
   if (!runtime.archive) {
@@ -209,9 +226,9 @@ export async function ensureRuntime(output: Output, home: string, engine: string
   fs.mkdirSync(incoming);
   try {
     const program = await unpackRuntime(part, runtime.archive.name.replace(/\.(zip|tar\.gz)$/, ''), incoming);
-    const started = await run(program, ['--version']).catch((error: unknown) => messageOf(error));
-    const answer = typeof started === 'string' ? started : started.stdout.toString('utf8').trim() || `exit code ${started.code}`;
+    const answer = await askVersion(program);
     if (answer !== runtime.version) refuse(`does not start on this computer (${answer})`);
+    fs.rmSync(path.join(folder, runtime.folder), { recursive: true, force: true });
     rename(incoming, path.join(folder, runtime.folder));
   } finally { fs.rmSync(incoming, { recursive: true, force: true }); }
   fs.rmSync(part);
@@ -501,7 +518,8 @@ export async function deployBundledEngine(output: Output, bundled: string, home 
       prune(home);
     };
     if (installed === null) activateNow();
-    const ready = hasRuntime(home, needed) || (mayDownload && await ensureRuntime(output, home, needed));
+    const ready = (stays ? hasRuntime(home, needed) : await startsRuntime(home, needed))
+      || (mayDownload && await ensureRuntime(output, home, needed));
     if (installed !== null && !stays && ready) activateNow();
     return ready;
   } finally { lock.release(); }

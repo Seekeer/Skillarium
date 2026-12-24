@@ -254,6 +254,9 @@ void app.whenReady().then(async () => {
   });
   if (app.isPackaged) await useBundledEngine();
   createWindow();
-  updates.start((state: UpdateState) => window?.webContents.send('update', state), channelOf(engineHome()));
+  updates.start((state: UpdateState) => {
+    // A closed window throws, and an updater event has no caller to catch that.
+    if (window && !window.isDestroyed()) window.webContents.send('update', state);
+  }, channelOf(engineHome()));
 });
 app.on('window-all-closed', () => app.quit());

@@ -403,6 +403,39 @@ class UpgradeTests(unittest.TestCase):
         self.scheduled('sync-hidden')
         self.assertTrue(self.lib.installed().exists())
 
+    def damage_node(self, version):
+        program = self.home / 'runtime' / f'node-v{version}' / ('node.exe' if WINDOWS else 'node')
+        program.parent.mkdir(parents=True, exist_ok=True)
+        program.write_bytes(b'This is not a program.\n')
+        program.chmod(0o755)
+
+    def test_a_node_that_stopped_working_is_replaced_before_a_switch(self):
+        self.update_to_bridge()
+        first = self.runtime, self.archive
+        # Under 0.2.4, then under the new client: what lies in runtime/ is started before the switch.
+        for version, node, before in (('0.9.0', NODE_VERSION, BRIDGE), ('0.9.1', '99.1.0', '0.9.0')):
+            if node != NODE_VERSION:
+                self.use_node(node)
+            self.damage_node(node)
+            self.publish_new(version, served=None)
+            self.scheduled('update-hidden', expected=1)
+            self.assertEqual(self.version(), before)
+            self.serve_node(version, self.archive)
+            self.scheduled('update-hidden')
+            self.assertEqual(self.version(), version)
+            self.assertIn(f'Skillarium: {version}', self.skillarium('status'))
+        # The same before a rollback of the new client.
+        self.damage_node(NODE_VERSION)
+        served = self.releases.folder / 'v0.9.0' / first[0]
+        served.unlink()
+        self.assertIn('Skillarium 0.9.0 needs Node.js', self.skillarium('rollback', expected=1))
+        self.assertEqual(self.version(), '0.9.1')
+        self.assertFalse((self.home / 'skip').exists())
+        served.write_bytes(first[1])
+        self.assertIn('ROLLED BACK: Skillarium 0.9.1 -> 0.9.0', self.skillarium('rollback'))
+        self.assertIn('Skillarium: 0.9.0', self.skillarium('status'))
+        self.assertEqual(self.runtimes(), [f'node-v{NODE_VERSION}', 'node-v99.1.0'])
+
     def bootstrap(self, *args, expected=0):
         """The published script, run from memory on a machine that has nothing."""
         if WINDOWS:

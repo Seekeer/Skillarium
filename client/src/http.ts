@@ -107,14 +107,11 @@ export function parseWindowsProxy(text: string): ProxyVariables {
   return result;
 }
 
-export async function request(options: HttpRequest, redirects = 5): Promise<HttpResponse> {
-  const proxyEnv = await proxyFor(options.url);
-  const url = new URL(options.url);
-  const secure = url.protocol === 'https:';
-  if (secure) trustSystemCertificates();
-  const agent = secure ? new https.Agent({ proxyEnv: { ...proxyEnv } }) : new http.Agent({ proxyEnv: { ...proxyEnv } });
-  const response = await new Promise<HttpResponse & { location: string }>((resolve, reject) => {
-    const sent = (secure ? https : http).request(url, {
+/** The answer once its headers are here; its body is still to be read. */
+function send(options: HttpRequest, url: URL, agent: http.Agent): Promise<http.IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    let answer: http.IncomingMessage | null = null;
+    const sent = (url.protocol === 'https:' ? https : http).request(url, {
       method: options.method ?? 'GET',
       agent,
       timeout: IDLE_TIMEOUT,
@@ -123,37 +120,60 @@ export async function request(options: HttpRequest, redirects = 5): Promise<Http
         ...options.headers,
         ...(options.body === undefined ? {} : { 'Content-Length': String(Buffer.byteLength(options.body)) }),
       },
-    }, (answer) => {
-      const status = answer.statusCode ?? 0;
-      const file = options.file !== undefined && (status === 200 || status === 206)
-        ? fs.openSync(options.file, status === 206 ? 'a' : 'w') : null;
-      let open = file !== null;
-      const close = (): void => {
-        if (open) fs.closeSync(file!);
-        open = false;
-      };
-      answer.on('close', close);
-      const chunks: Buffer[] = [];
-      let size = 0;
-      answer.on('data', (chunk: Buffer) => {
-        if (file === null) chunks.push(chunk);
-        else fs.writeSync(file, chunk);
-        size += chunk.length;
-        if (options.limit !== undefined && size > options.limit) sent.destroy(new TooLarge(`${options.url} is too large.`));
-      });
-      answer.on('error', reject);
-      answer.on('end', () => {
-        close();
-        resolve({ status, body: Buffer.concat(chunks), url: options.url, location: answer.headers.location ?? '' });
-      });
+    }, (message) => {
+      answer = message;
+      resolve(message);
     });
-    sent.on('timeout', () => sent.destroy(new Error('no answer in time')));
+    sent.on('timeout', () => (answer ?? sent).destroy(new Error('no answer in time')));
     sent.on('error', reject);
     sent.end(options.body);
-  }).catch((error: unknown) => {
+  });
+}
+
+/**
+ * Reads the body into memory or a file. Not in event handlers: what those throw (a full
+ * disk, a file that is read-only) reaches no caller and ends the whole program.
+ */
+async function receive(answer: http.IncomingMessage, options: HttpRequest): Promise<Buffer> {
+  const local = <T>(action: () => T): T => {
+    try { return action(); } catch (error) { throw new Failure(`Cannot write ${options.file}: ${messageOf(error)}`); }
+  };
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let file: number | null = null;
+  try {
+    if (options.file !== undefined && (answer.statusCode === 200 || answer.statusCode === 206)) {
+      file = local(() => fs.openSync(options.file!, answer.statusCode === 206 ? 'a' : 'w'));
+    }
+    for await (const chunk of answer as AsyncIterable<Buffer>) {
+      // Not writeSync, which may write only a part.
+      if (file === null) chunks.push(chunk);
+      else local(() => fs.writeFileSync(file!, chunk));
+      size += chunk.length;
+      if (options.limit !== undefined && size > options.limit) throw new TooLarge(`${options.url} is too large.`);
+    }
+  } finally {
+    answer.destroy();
+    if (file !== null) local(() => fs.closeSync(file!));
+  }
+  return Buffer.concat(chunks);
+}
+
+export async function request(options: HttpRequest, redirects = 5): Promise<HttpResponse> {
+  const proxyEnv = await proxyFor(options.url);
+  const url = new URL(options.url);
+  const secure = url.protocol === 'https:';
+  if (secure) trustSystemCertificates();
+  const agent = secure ? new https.Agent({ proxyEnv: { ...proxyEnv } }) : new http.Agent({ proxyEnv: { ...proxyEnv } });
+  let response: HttpResponse & { location: string };
+  try {
+    const answer = await send(options, url, agent);
+    const body = await receive(answer, options);
+    response = { status: answer.statusCode ?? 0, body, url: options.url, location: answer.headers.location ?? '' };
+  } catch (error) {
     if (error instanceof Failure) throw error;
     throw new NetworkFailure(`Cannot reach ${url.origin}: ${messageOf(error)}`);
-  }).finally(() => agent.destroy());
+  } finally { agent.destroy(); }
   if (![301, 302, 303, 307, 308].includes(response.status) || !response.location) return response;
   if (redirects === 0) throw new NetworkFailure(`Too many redirects: ${options.url}`);
   const next = new URL(response.location, url);
@@ -173,7 +193,11 @@ export async function continueDownload(urls: string[], file: string): Promise<vo
       // 416: nothing is left to download.
       if (status === 200 || status === 206 || (status === 416 && have)) return;
       reasons.push(`${url}: ${status}`);
-    } catch (error) { reasons.push(messageOf(error)); }
+    } catch (error) {
+      // Another address does not help a file that cannot be written.
+      if (!(error instanceof NetworkFailure)) throw error;
+      reasons.push(error.message);
+    }
   }
   throw new NetworkFailure(`Download failed: ${reasons.join('; ')}`);
 }
