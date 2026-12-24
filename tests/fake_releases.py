@@ -4,19 +4,24 @@ Serves  /releases/latest/download/<file>   (newest stable release)
         /releases/download/v<version>/<file>
         /api/releases                       (newest first, pre-releases included)
 Releases are built from the working tree with release/build_engine.py, so the
-tests run the engine as it is now. Faults cut a download short. The archives of Node.js can
-be continued (Range), and /node-dist/ stands in for nodejs.org.
+tests run the engine as it is now; files of another engine (old_engine.files()) make
+an older release. Once 0.9.0 is published, later releases carry its latest.json. Faults cut a download short. Downloads can be continued (Range), and
+/node-dist/ stands in for nodejs.org, where these versions of Node.js do not exist.
 """
+import contextlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import threading
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'release'))
 import build_engine  # noqa: E402
+import client  # noqa: E402,F401  builds the client
+import old_engine  # noqa: E402
 
 
 def worktree_files():
@@ -44,7 +49,7 @@ def worktree_files():
                 if b'\0' not in data:
                     data = data.replace(b'\r\n', b'\n')
                 files.append((name, mode, data))
-    return files
+    return files + build_engine.built_files()
 
 
 class FakeReleases:
@@ -54,8 +59,8 @@ class FakeReleases:
         self.faults = {}
         self.requests = []
         self.ranges = []  # (file, first byte asked for) of the Node.js archives
-        self.silence = threading.Event()
         self.files = worktree_files()
+        self.silence = threading.Event()
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler())
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -72,8 +77,7 @@ class FakeReleases:
         return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url,
                 'SKILLARIUM_NODE_DIST': self.base + '/node-dist'}
 
-    def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False, files=None, frozen=None):
-        """frozen: the version latest.json goes on naming, as in the releases that need Node.js."""
+    def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False, files=None):
         out = self.folder / ('v' + version)
         apps = []
         if app or corrupt_app:
@@ -82,8 +86,15 @@ class FakeReleases:
             for name in (f'Skillarium-Setup-{version}.exe', f'Skillarium-{version}.AppImage'):
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
-        latest = (self.folder / ('v' + frozen) / 'latest.json').read_bytes() if frozen else None
-        feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files or self.files, latest=latest)
+        files = self.files if files is None else files
+        built = any(name == 'client/runtime.txt' for name, _, _ in files)
+        bridge = self.folder / f'v{old_engine.BRIDGE}' / 'latest.json'
+        latest = build_engine.last_without_node(bridge, self.releases_url + '/download') if built and bridge.is_file() else None
+        # Engines before 1.0 had no built client to compare the format with.
+        with contextlib.nullcontext() if built else mock.patch.object(build_engine, 'supported_format', return_value=1):
+            feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files, latest=latest)
+        if version == old_engine.VERSION:
+            (out / 'feed.json').unlink()  # it came with 0.9.0
         if corrupt_app:
             for path in apps:
                 path.write_bytes(b'tampered installer')
@@ -151,7 +162,7 @@ class FakeReleases:
                 self.end_headers()
                 stop = releases.faults.get('stop', len(data))  # the server falls silent after so many bytes
                 try:
-                    self.wfile.write(data[first:first + stop])
+                    self.wfile.write(data[first:min(first + stop, len(data))])
                     if first + stop < len(data):
                         releases.silence.wait(120)
                 except OSError:

@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Build the engine archives and the update feed of one Skillarium release.
 
-The engine is the tracked files under ENGINE_PATHS at HEAD. Output (in --out):
+The engine is the tracked files under ENGINE_PATHS at HEAD and the client built from the
+sources (npm run build in client/). Output (in --out):
   skillarium-engine-<version>.tar.gz  (Linux; keeps executable bits)
   skillarium-engine-<version>.zip     (Windows)
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
-  latest.json                         (feed read by `skillarium self-update` up to 0.2.3)
-  feed.json                           (the same feed, read since 0.9.0: later releases need a
-                                      Node.js that 0.2.3 cannot bring, so their latest.json
-                                      goes on naming 0.9.0 and only feed.json names them)
-App installers built before (--app) are listed in the feed as well.
+  feed.json                           (this release; read by `skillarium self-update`)
+  latest.json                         (the last release of 0.9.x, a copy of release/latest.json)
+The clients before 0.9.0 read only latest.json and cannot bring the Node.js this engine
+needs, so it keeps naming the release that can: they update to that one and go on from there.
+
+App installers built before (--app) are listed in feed.json as well. --node adds the
+Node.js archives the engine is pinned to (client/runtime.txt), unchanged from nodejs.org:
+machines download the runtime from the release the engine came from.
 
 Archives have no top-level folder: the installer unpacks them into
 versions/<version>/. A VERSION file is added at the root.
@@ -25,14 +29,19 @@ import re
 import subprocess
 import sys
 import tarfile
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_PATHS = ('install.sh', 'install.ps1', 'projects.sh', 'projects.ps1', 'scripts/', 'server/',
-                'templates/', 'client/', 'README.md', '.gitattributes')
+                'templates/', 'client/skills/', 'client/runtime.txt', 'README.md', '.gitattributes')
+# Built by client/build.mjs, with the mode in the archive.
+BUILT = {'client/dist/skillarium.cjs': 0o644, 'client/dist/flock': 0o755}
 # Oldest library format this engine still reads (and could migrate from).
 MIN_FORMAT = 1
 DEFAULT_BASE_URL = 'https://github.com/Seekeer/Skillarium/releases/download'
+# latest.json as it was published with the last release whose engine needs no Node.js.
+LAST_WITHOUT_NODE = ROOT / 'release' / 'latest.json'
 BOOTSTRAP = ('scripts/skillarium.sh', 'scripts/skillarium.ps1')
 VERSION = re.compile(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?')
 # Fixed timestamp so the same commit always gives the same archives.
@@ -59,18 +68,28 @@ def engine_files():
         if mode == b'120000':
             raise SystemExit(f'Symlinks are not supported in the engine: {name}')
         files.append((name, 0o755 if mode == b'100755' else 0o644, git('cat-file', 'blob', obj.decode())))
-    return sorted(files)
+    return sorted(files + built_files())
+
+
+def built_files():
+    """(path, mode, bytes) of the built client; see client/build.mjs."""
+    files = []
+    for name, mode in BUILT.items():
+        path = ROOT / name
+        if not path.is_file():
+            raise SystemExit(f'{name} is not built: run npm ci and npm run build in client/')
+        files.append((name, mode, path.read_bytes()))
+    return files
 
 
 def supported_format(files):
-    """The library format of the archived files; all three engine copies must agree."""
-    text = {name: data.decode('utf-8') for name, _, data in files}
+    """The library format of the archived files; the server and the client must agree."""
+    text = {name: data.decode('utf-8') for name, _, data in files if name.endswith(('.py', '.cjs'))}
     value = int(re.search(r'^SUPPORTED_FORMAT = (\d+)$', text['server/hosting.py'], re.M).group(1))
-    for script, pattern in (('scripts/locate.sh', r'^supported_format=(\d+)$'),
-                            ('scripts/locate.ps1', r'^\$supportedFormat = (\d+)\s*$')):
-        found = int(re.search(pattern, text[script], re.M).group(1))
-        if found != value:
-            raise SystemExit(f'Supported format differs: server/hosting.py {value}, {script} {found}')
+    client = 'client/dist/skillarium.cjs'
+    found = int(re.search(r'^var SUPPORTED_FORMAT = (\d+);$', text[client], re.M).group(1))
+    if found != value:
+        raise SystemExit(f'Supported format differs: server/hosting.py {value}, {client} {found}')
     return value
 
 
@@ -114,6 +133,22 @@ def app_platform(path):
     raise SystemExit(f'Unknown app installer: {path.name}')
 
 
+def last_without_node(path, base_url=DEFAULT_BASE_URL):
+    """The bytes of that latest.json; a wrong one would strand every client before 0.9.0."""
+    if not path.is_file():
+        raise SystemExit(f'{path} is missing. Release v0.9.0 first and commit the latest.json published with it: '
+                         f'curl -fsSLo release/latest.json {base_url}/v0.9.0/latest.json')
+    data = path.read_bytes()
+    feed = json.loads(data)
+    version = feed['version']
+    if not re.fullmatch(r'0\.9\.(0|[1-9]\d*)', version):
+        raise SystemExit(f'{path} names {version}: it must be 0.9.0 or a later 0.9.x')
+    for platform in ('linux', 'windows'):
+        if not feed['engine'][platform]['url'].startswith(f'{base_url.rstrip("/")}/v{version}/'):
+            raise SystemExit(f'{path}: the {platform} engine is not in the release v{version}')
+    return data
+
+
 def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=None):
     """Write the release files of one version into out; returns the feed.
 
@@ -123,9 +158,6 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=N
     """
     files = sorted((engine_files() if files is None else list(files)) +
                    [('VERSION', 0o644, (version + '\n').encode())])
-    if any(name == 'client/runtime.txt' for name, _, _ in files) and (latest is None or json.loads(latest)['version'] == version):
-        # 0.2.3 would switch to it without its Node.js and never recover.
-        raise SystemExit(f'The engine {version} needs Node.js: its latest.json must go on naming 0.9.0')
     out.mkdir(parents=True, exist_ok=True)
     base = f'skillarium-engine-{version}'
     archives = {'linux': out / f'{base}.tar.gz', 'windows': out / f'{base}.zip'}
@@ -153,6 +185,20 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=N
     return feed
 
 
+def fetch_node(out):
+    """The pinned Node.js archives, checked against client/runtime.txt."""
+    pins = dict(line.split(' ', 1) for line in (ROOT / 'client' / 'runtime.txt').read_text(encoding='utf-8').splitlines() if line)
+    version = 'v' + pins.pop('node')
+    for suffix, digest in pins.items():
+        name = f'node-{version}-{suffix}'
+        with urllib.request.urlopen(f'https://nodejs.org/dist/{version}/{name}', timeout=300) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f'Checksum mismatch for {name}')
+        (out / name).write_bytes(data)
+        print(f'  {name}  {len(data)} bytes')
+
+
 def stage(version, folder):
     """The engine as plain files (the app bundles it as resources/engine)."""
     for name, mode, data in sorted(engine_files() + [('VERSION', 0o644, (version + '\n').encode())]):
@@ -170,7 +216,9 @@ def main():
     parser.add_argument('--base-url', default=DEFAULT_BASE_URL,
                         help='Download prefix; the tag folder v<version> is appended')
     parser.add_argument('--app', action='append', default=[], type=Path,
-                        help='App installer in --out to list in the feed (repeatable)')
+                        help='App installer in --out to list in feed.json (repeatable)')
+    parser.add_argument('--latest', type=Path, default=LAST_WITHOUT_NODE, help='latest.json to publish (default: release/latest.json)')
+    parser.add_argument('--node', action='store_true', help='Also download the pinned Node.js archives into --out')
     args = parser.parse_args()
     if not VERSION.fullmatch(args.version):
         parser.error('Version must look like 1.2.3 or 1.2.3-beta.1')
@@ -183,10 +231,12 @@ def main():
         return 0
     if not args.out:
         parser.error('--out or --stage is required')
-    feed = build(args.version, args.out, args.base_url, args.app)
+    feed = build(args.version, args.out, args.base_url, args.app, latest=last_without_node(args.latest, args.base_url))
     print(f'Skillarium {args.version}: library formats {feed["format"]["min"]}-{feed["format"]["max"]}')
     for item in list(feed['engine'].values()) + list(feed['app'].values()):
         print(f'  {item["file"]}  {item["size"]} bytes')
+    if args.node:
+        fetch_node(args.out)
     return 0
 
 

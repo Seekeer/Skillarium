@@ -1,0 +1,36 @@
+{
+  "version": "0.9.0",
+  "channel": "stable",
+  "format": {
+    "min": 1,
+    "max": 1
+  },
+  "engine": {
+    "linux": {
+      "file": "skillarium-engine-0.9.0.tar.gz",
+      "url": "https://github.com/Seekeer/Skillarium/releases/download/v0.9.0/skillarium-engine-0.9.0.tar.gz",
+      "sha512": "63d944db0ad7c7b0a0717e4e71ca2a1499e5c39a236443592b134d5db58ffc0506204fbd0cafed8bbd20cd76296105ecaa931c426aede2bec2b9d39942831fcd",
+      "size": 146668
+    },
+    "windows": {
+      "file": "skillarium-engine-0.9.0.zip",
+      "url": "https://github.com/Seekeer/Skillarium/releases/download/v0.9.0/skillarium-engine-0.9.0.zip",
+      "sha512": "aa077373fe3ccc66301ee866a4fd8d9137a544ba8707c1d8aa531b8476544ccb242ee2fdcb18ae3e7af1916d110d4285d385d692a86c2b7afd5ae9bd267f60c8",
+      "size": 168258
+    }
+  },
+  "app": {
+    "windows": {
+      "file": "Skillarium-Setup-0.9.0.exe",
+      "url": "https://github.com/Seekeer/Skillarium/releases/download/v0.9.0/Skillarium-Setup-0.9.0.exe",
+      "sha512": "4d824bee71a7a449e601103c775b0537cf71feed4a29fb3b63a6f4eca86936204562f0a72bd8d36c559c19ff6ea0713aba8a09190f7a337c82a6b84cbe4d044a",
+      "size": 122230159
+    },
+    "linux": {
+      "file": "Skillarium-0.9.0.AppImage",
+      "url": "https://github.com/Seekeer/Skillarium/releases/download/v0.9.0/Skillarium-0.9.0.AppImage",
+      "sha512": "55936a40e2cbadc2e89d224e07fe36e17702543896a6bf25cb937db215f030b8276776b57d160870d1dec04291faaf2493f21c700697447e864ea076abe69929",
+      "size": 126667697
+    }
+  }
+}

@@ -2,18 +2,22 @@
   "name": "agent-skills-app",
   "productName": "Skillarium",
   "private": true,
-  "version": "0.9.0",
+  "version": "1.0.0-beta.1",
   "description": "Skillarium: shared agent skills on every machine and in every project",
   "author": {
     "name": "Skillarium"
   },
   "homepage": "https://github.com/Seekeer/Skillarium",
-  "main": "main/main.cjs",
+  "type": "module",
+  "main": "dist/main/main.cjs",
   "scripts": {
-    "build": "vite build",
-    "start": "vite build && electron .",
-    "test": "vite build && node --test \"tests/unit/*.test.cjs\" && playwright test",
-    "dist": "vite build && electron-builder --publish never"
+    "client": "npm --prefix ../client run build",
+    "build": "node build.mjs && vite build",
+    "check": "tsc --noEmit",
+    "start": "npm run client && npm run build && electron .",
+    "test": "npm run check && npm run client && npm run build && node --test \"tests/unit/*.test.ts\" && node node_modules/electron/install.js && playwright test",
+    "test:packaged": "playwright test --config playwright.packaged.config.mjs",
+    "dist": "npm run build && electron-builder --publish never"
   },
   "build": {
     "appId": "io.github.seekeer.skillarium",
@@ -22,7 +26,6 @@
       "output": "dist-app"
     },
     "files": [
-      "main/**",
       "dist/**",
       "package.json"
     ],
@@ -81,11 +84,16 @@
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@fontsource/unbounded": "^5.2.8",
     "@playwright/test": "^1.56.0",
+    "@types/node": "24.19.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
     "electron": "^45.2.1",
     "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "typescript": "7.1.2",
     "vite": "^7.1.0"
   }
 }
