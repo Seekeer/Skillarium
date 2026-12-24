@@ -5,7 +5,7 @@ name: Release
 # electron-updater files, the engine archives, the bootstrap scripts
 # skillarium.sh / skillarium.ps1, the Node.js archives the engine is pinned to
 # and the feed read by `skillarium self-update`: feed.json for this release, latest.json for
-# the clients before 0.2.4 (release/build_engine.py). A version with a suffix (1.2.0-beta.1)
+# the clients before 0.9.0 (release/build_engine.py). A version with a suffix (1.2.0-beta.1)
 # is a pre-release: the beta channel.
 on:
   push:
@@ -42,7 +42,7 @@ jobs:
           python3 -c 'import json, os; v = json.load(open("app/package.json"))["version"]; assert os.environ["RELEASE_TAG"] == "v" + v, "Tag must match app/package.json version"'
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - name: latest.json is still the one published with the last 0.2.x
+      - name: latest.json is still the one published with the last 0.9.x
         run: |
           version=$(python3 -c 'import json; print(json.load(open("release/latest.json"))["version"])')
           curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/latest.json" | cmp - release/latest.json

@@ -791,7 +791,7 @@ export interface SkillStatus {
   global: GlobalChoice & { links: Record<string, LinkState> };
 }
 
-/** The answer of `projects status`, also read by the app of 0.2.x. */
+/** The answer of `projects status`, also read by the app before 1.0. */
 export interface StatusReport {
   library: string;
   state: string;

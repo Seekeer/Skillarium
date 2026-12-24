@@ -16,7 +16,7 @@ import { Collected } from '../src/system.ts';
 useLockHelper(fileURLToPath(new URL('../dist/flock', import.meta.url)));
 const deployBundledEngine = (bundled: string, home: string, mayDownload = false): Promise<boolean> => deploy(new Collected(), bundled, home, mayDownload);
 
-/** node: the Node.js version the engine is pinned to; engines of 0.2.x have none. */
+/** node: the Node.js version the engine is pinned to; engines before 1.0 have none. */
 function bundle(root: string, version: string, node = ''): string {
   const folder = path.join(root, `bundle-${version}`);
   fs.mkdirSync(path.join(folder, 'scripts'), { recursive: true });

@@ -5,7 +5,7 @@ Serves  /releases/latest/download/<file>   (newest stable release)
         /api/releases                       (newest first, pre-releases included)
 Releases are built from the working tree with release/build_engine.py, so the
 tests run the engine as it is now; files of another engine (old_engine.files()) make
-an older release. Once 0.2.4 is published, later releases carry its latest.json. Faults cut a download short. Downloads can be continued (Range), and
+an older release. Once 0.9.0 is published, later releases carry its latest.json. Faults cut a download short. Downloads can be continued (Range), and
 /node-dist/ stands in for nodejs.org, where these versions of Node.js do not exist.
 """
 import contextlib
@@ -90,11 +90,11 @@ class FakeReleases:
         built = any(name == 'client/runtime.txt' for name, _, _ in files)
         bridge = self.folder / f'v{old_engine.BRIDGE}' / 'latest.json'
         latest = build_engine.last_without_node(bridge, self.releases_url + '/download') if built and bridge.is_file() else None
-        # Engines of 0.2.x and before had no built client to compare the format with.
+        # Engines before 1.0 had no built client to compare the format with.
         with contextlib.nullcontext() if built else mock.patch.object(build_engine, 'supported_format', return_value=1):
             feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files, latest=latest)
         if version == old_engine.VERSION:
-            (out / 'feed.json').unlink()  # it came with 0.2.4
+            (out / 'feed.json').unlink()  # it came with 0.9.0
         if corrupt_app:
             for path in apps:
                 path.write_bytes(b'tampered installer')

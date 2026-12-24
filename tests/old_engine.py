@@ -1,7 +1,7 @@
 """The engines written in PowerShell and Bash, as they were released.
 
 fixtures/skillarium-engine-<version>.zip is the archive of that release on GitHub. 0.2.3
-knows nothing of Node.js; 0.2.4 brings it before it hands over to the TypeScript client.
+knows nothing of Node.js; 0.9.0 brings it before it hands over to the TypeScript client.
 Tests install them to update from them and roll back to them, run 0.2.3 next to the new
 client, and put it into a library of the legacy layout (the engine inside the library).
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 import zipfile
 
 VERSION = '0.2.3'
-BRIDGE = '0.2.4'
+BRIDGE = '0.9.0'
 # Client files such a library carries (server/absorb_updater.py: CLIENT_FILES).
 CLIENT_FILES = ('install.sh', 'install.ps1', 'scripts/client.sh', 'scripts/locate.sh', 'scripts/locate.ps1',
                 'scripts/client.ps1', 'scripts/sync-hidden.vbs', 'projects.sh', 'projects.ps1',

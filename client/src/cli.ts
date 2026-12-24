@@ -1,4 +1,4 @@
-// The skillarium command. Schedules, the server and the app of 0.2.x call it through files
+// The skillarium command. Schedules, the server and the app before 1.0 call it through files
 // they know (install.*, projects.*, scripts/setup-client.*), with the options of the native
 // clients: -Mode Sync and --sync-only mean the same here.
 import { spawnSync } from 'node:child_process';

@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repo = path.resolve(appDir, '..');
 const windows = process.platform === 'win32';
+const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
 const SHARED = 'shared-skill';
 const OTHER = 'other-skill';
 
@@ -449,7 +450,7 @@ test('settings show versions and follow the app update to a restart', async () =
   await expect(opener).toBeFocused();
   await opener.click();
   const settings = dialog.getByTestId('settings');
-  await expect(settings).toContainText(/Skillarium \d+\.\d+\.\d+ \(сборка для разработки\)/);
+  await expect(settings).toContainText(`Skillarium ${version} (сборка для разработки)`);
   await expect(settings).toContainText('из папки репозитория');
   await expect(settings).toContainText('стабильный');
   await expect(settings).toContainText(fixture.library);

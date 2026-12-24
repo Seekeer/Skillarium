@@ -1,6 +1,6 @@
 // Hourly runs: Task Scheduler on Windows, systemd user timers on Linux. Schedules call
 // files of the installed engine through "current" (scripts/*.vbs, install.sh,
-// scripts/skillarium.sh), the same ones as the clients of 0.2.x: a schedule survives
+// scripts/skillarium.sh), the same ones as the clients before 1.0: a schedule survives
 // updates and rollbacks in both directions.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -70,7 +70,7 @@ async function registerTask(name: string, xml: string): Promise<void> {
   } finally { fs.rmSync(file, { force: true }); }
 }
 
-/** The same definition New-ScheduledTask* of PowerShell gave the clients of 0.2.x. */
+/** The same definition New-ScheduledTask* of PowerShell gave the clients before 1.0. */
 async function createTask(name: string, description: string, action: Action, delayMinutes: number, limitMinutes: number): Promise<void> {
   const start = new Date(Date.now() + delayMinutes * 60_000);
   const two = (value: number): string => String(value).padStart(2, '0');

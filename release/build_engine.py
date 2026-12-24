@@ -8,8 +8,8 @@ sources (npm run build in client/). Output (in --out):
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
   feed.json                           (this release; read by `skillarium self-update`)
-  latest.json                         (the last release of 0.2.x, a copy of release/latest.json)
-The clients before 0.2.4 read only latest.json and cannot bring the Node.js this engine
+  latest.json                         (the last release of 0.9.x, a copy of release/latest.json)
+The clients before 0.9.0 read only latest.json and cannot bring the Node.js this engine
 needs, so it keeps naming the release that can: they update to that one and go on from there.
 
 App installers built before (--app) are listed in feed.json as well. --node adds the
@@ -134,15 +134,15 @@ def app_platform(path):
 
 
 def last_without_node(path, base_url=DEFAULT_BASE_URL):
-    """The bytes of that latest.json; a wrong one would strand every client before 0.2.4."""
+    """The bytes of that latest.json; a wrong one would strand every client before 0.9.0."""
     if not path.is_file():
-        raise SystemExit(f'{path} is missing. Release v0.2.4 first and commit the latest.json published with it: '
-                         f'curl -fsSLo release/latest.json {base_url}/v0.2.4/latest.json')
+        raise SystemExit(f'{path} is missing. Release v0.9.0 first and commit the latest.json published with it: '
+                         f'curl -fsSLo release/latest.json {base_url}/v0.9.0/latest.json')
     data = path.read_bytes()
     feed = json.loads(data)
     version = feed['version']
-    if not re.fullmatch(r'0\.2\.([4-9]|[1-9]\d+)', version):
-        raise SystemExit(f'{path} names {version}: it must be 0.2.4 or a later 0.2.x')
+    if not re.fullmatch(r'0\.9\.(0|[1-9]\d*)', version):
+        raise SystemExit(f'{path} names {version}: it must be 0.9.0 or a later 0.9.x')
     for platform in ('linux', 'windows'):
         if not feed['engine'][platform]['url'].startswith(f'{base_url.rstrip("/")}/v{version}/'):
             raise SystemExit(f'{path}: the {platform} engine is not in the release v{version}')

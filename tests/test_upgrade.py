@@ -1,9 +1,9 @@
-"""From the engine 0.2.3 through 0.2.4 to the TypeScript client and back.
+"""From the engine 0.2.3 through 0.9.0 to the TypeScript client and back.
 
 The engines of tests/old_engine.py update themselves from local releases. After that nothing
-is called but the files schedules, the skillarium command and the app of 0.2.x know, and
+is called but the files schedules, the skillarium command and the app before 1.0 know, and
 Node.js comes from the same releases, like on a user's machine. 0.2.3 knows nothing of Node.js:
-latest.json, all it reads, names 0.2.4 for good, and that one brings Node.js before it switches.
+latest.json, all it reads, names 0.9.0 for good, and that one brings Node.js before it switches.
 """
 import hashlib
 import io
@@ -95,13 +95,13 @@ class UpgradeTests(unittest.TestCase):
             if WINDOWS and os.path.isjunction(self.home / name):
                 os.rmdir(self.home / name)
 
-    def publish_new(self, version, served=True, system=None):
+    def publish_new(self, version, served=True, system=None, prerelease=False):
         """The TypeScript client. served: the archive of Node.js in the release; True for the right
         one, None for none. system: the only one there is a Node.js for."""
         node, suffix = self.runtime.removeprefix('node-v').split('-', 1)
         pins = f'node {node}\n{system or suffix} {hashlib.sha256(self.archive).hexdigest()}\n'.encode()
-        self.releases.publish(version, files=[(path, mode, pins if path == 'client/runtime.txt' else data)
-                                              for path, mode, data in self.releases.files])
+        self.releases.publish(version, prerelease, files=[(path, mode, pins if path == 'client/runtime.txt' else data)
+                                                          for path, mode, data in self.releases.files])
         if served:
             self.serve_node(version, self.archive if served is True else served)
 
@@ -159,7 +159,7 @@ class UpgradeTests(unittest.TestCase):
 
     def scheduled(self, launcher, expected=0):
         """The action of the hourly task or timer: sync-hidden or update-hidden. It does not know
-        where Skillarium is installed but from its own path; only 0.2.x has to be told."""
+        where Skillarium is installed but from its own path; only a client before 1.0 has to be told."""
         environment = dict(self.lib.env)
         if (self.home / 'current' / 'client' / 'runtime.txt').is_file():
             del environment['SKILLARIUM_HOME']
@@ -174,7 +174,7 @@ class UpgradeTests(unittest.TestCase):
         return self.run_command(['/usr/bin/bash', str(self.home / 'current' / 'scripts' / 'skillarium.sh'), 'self-update'], expected, environment)
 
     def app_status(self):
-        """What the app of 0.2.x reads."""
+        """What the app before 1.0 reads."""
         self.script(self.home / 'current' / 'projects', *(['-Library'] if WINDOWS else ['--library']), self.clone, 'status')
         return json.loads([line for line in self.last_stdout.splitlines() if line.startswith('{')][-1])
 
@@ -200,39 +200,39 @@ class UpgradeTests(unittest.TestCase):
         before = self.app_status()
         self.edit('Edit under 0.2.3')
 
-        # The scheduled self-update of 0.2.3 goes to 0.2.4, whatever is the newest release. That one
+        # The scheduled self-update of 0.2.3 goes to 0.9.0, whatever is the newest release. That one
         # brings Node.js and installs the new client; nothing else is needed.
-        self.publish_new('0.9.0')
+        self.publish_new('1.0.0')
         self.update_to_bridge()
         self.assertEqual(self.runtimes(), [])
         self.scheduled('sync-hidden')
         self.assertIn('Edit under 0.2.3', self.published())
-        self.edit('Edit under 0.2.4')
+        self.edit('Edit under 0.9.0')
         self.scheduled('update-hidden')
-        self.assertEqual(self.version(), '0.9.0')
+        self.assertEqual(self.version(), '1.0.0')
         self.assertEqual(self.runtimes(), [f'node-v{NODE_VERSION}'])
         self.scheduled('sync-hidden')
-        self.assertIn('Edit under 0.2.4', self.published())
-        self.assertTrue(self.lib.installed('review-skill-updates').exists())
-        self.edit('Edit under 0.9.0')
-        self.scheduled('sync-hidden')
         self.assertIn('Edit under 0.9.0', self.published())
+        self.assertTrue(self.lib.installed('review-skill-updates').exists())
+        self.edit('Edit under 1.0.0')
+        self.scheduled('sync-hidden')
+        self.assertIn('Edit under 1.0.0', self.published())
         self.assertEqual(self.node_downloads(), [0])
 
-        # The app of 0.2.x and the command keep working with the new engine and the old state.
+        # The app before 1.0 and the command keep working with the new engine and the old state.
         self.assertEqual(self.app_status(), {**before, 'libraries': self.app_status()['libraries']})
-        self.assertIn('Skillarium: 0.9.0 (stable)', self.skillarium('status'))
+        self.assertIn('Skillarium: 1.0.0 (stable)', self.skillarium('status'))
         self.assertIn('synced', self.skillarium('libraries'))
         self.assertIn('Up to date', self.skillarium('self-update'))
         bound = project / '.agents' / 'skills' / 'first-skill'
         self.assertTrue(os.path.samefile(bound, self.clone / 'skills' / 'first-skill'))
 
-        # Back to 0.2.4 with state the new client wrote; the bad version is skipped.
+        # Back to 0.9.0 with state the new client wrote; the bad version is skipped.
         self.script(self.home / 'current' / 'projects', 'global', 'first-skill', 'off')
         self.assertFalse(os.path.lexists(self.lib.installed()))
-        self.assertIn(f'ROLLED BACK: Skillarium 0.9.0 -> {BRIDGE}', self.skillarium('rollback'))
+        self.assertIn(f'ROLLED BACK: Skillarium 1.0.0 -> {BRIDGE}', self.skillarium('rollback'))
         self.assertEqual(self.version(), BRIDGE)
-        self.assertIn('Skipped after rollback: 0.9.0', self.skillarium('status'))
+        self.assertIn('Skipped after rollback: 1.0.0', self.skillarium('status'))
         self.script(self.home / 'current' / 'projects', 'global', 'first-skill', 'on')
         self.edit('Edit after the rollback')
         self.scheduled('sync-hidden')
@@ -242,28 +242,68 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(self.version(), BRIDGE)
 
         # A newer release brings the new client again, with the Node.js that is there already.
-        self.publish_new('0.9.1')
+        self.publish_new('1.0.1')
         self.scheduled('update-hidden')
-        self.assertEqual(self.version(), '0.9.1')
-        self.edit('Edit under 0.9.1')
+        self.assertEqual(self.version(), '1.0.1')
+        self.edit('Edit under 1.0.1')
         self.scheduled('sync-hidden')
-        self.assertIn('Edit under 0.9.1', self.published())
+        self.assertIn('Edit under 1.0.1', self.published())
         self.assertEqual(self.node_downloads(), [0])
 
     def test_a_machine_that_was_off_for_long_comes_through_the_bridge(self):
-        for version in ('0.9.0', '0.9.1', '0.9.2'):
+        for version in ('1.0.0', '1.0.1', '1.0.2'):
             self.publish_new(version)
         self.update_to_bridge()
         self.scheduled('update-hidden')
-        self.assertEqual(self.version(), '0.9.2')
-        self.assertEqual(self.installed(), [old_engine.VERSION, BRIDGE, '0.9.2'])
+        self.assertEqual(self.version(), '1.0.2')
+        self.assertEqual(self.installed(), [old_engine.VERSION, BRIDGE, '1.0.2'])
         # Asked for by name, 0.2.3 gives the release its latest.json names, never the new engine alone.
         self.script(self.home / 'versions' / old_engine.VERSION / 'scripts' / 'skillarium', 'install',
-                    '-Version' if WINDOWS else '--version', '0.9.1')
+                    '-Version' if WINDOWS else '--version', '1.0.1')
         self.assertEqual(self.version(), BRIDGE)
 
+    def test_a_pre_release_leaves_the_stable_channel_alone(self):
+        self.publish_new('1.0.0-beta.1', prerelease=True)
+        self.update_to_bridge()
+        self.scheduled('update-hidden')
+        self.assertIn(f'Up to date: Skillarium {BRIDGE} (stable)', self.skillarium('self-update'))
+        self.assertEqual(self.installed(), [old_engine.VERSION, BRIDGE])
+        self.assertEqual(self.node_downloads(), [])
+        # Asked for once, it stays on the stable channel too, until the release itself comes.
+        self.skillarium('install', '-Version' if WINDOWS else '--version', '1.0.0-beta.1')
+        self.assertIn('Up to date: Skillarium 1.0.0-beta.1 (stable)', self.skillarium('self-update'))
+        self.publish_new('1.0.0-beta.2', prerelease=True)
+        self.scheduled('update-hidden')
+        self.assertEqual(self.version(), '1.0.0-beta.1')
+        self.publish_new('1.0.0')
+        self.scheduled('update-hidden')
+        self.assertEqual(self.version(), '1.0.0')
+
+    def test_the_beta_channel_goes_through_the_bridge_to_the_pre_release_and_on(self):
+        self.publish_new('1.0.0-beta.1', prerelease=True)
+        latest = json.loads((self.releases.folder / 'v1.0.0-beta.1' / 'latest.json').read_text(encoding='utf-8'))
+        self.assertEqual(latest['version'], BRIDGE)
+        # What `self-update --channel beta` of 0.2.3 leaves; the schedule goes on by it.
+        (self.home / 'channel').write_text('beta\n', encoding='utf-8')
+        self.update_to_bridge()
+        self.scheduled('update-hidden')
+        self.assertEqual(self.version(), '1.0.0-beta.1')
+        self.assertIn('Skillarium: 1.0.0-beta.1 (beta)', self.skillarium('status'))
+        self.edit('Edit under the pre-release')
+        self.scheduled('sync-hidden')
+        self.assertIn('Edit under the pre-release', self.published())
+        # Rolled back, it is skipped; the next one is not.
+        self.assertIn(f'ROLLED BACK: Skillarium 1.0.0-beta.1 -> {BRIDGE}', self.skillarium('rollback'))
+        self.scheduled('update-hidden')
+        self.assertEqual(self.version(), BRIDGE)
+        for version in ('1.0.0-beta.2', '1.0.0-beta.10', '1.0.0'):
+            self.publish_new(version, prerelease='-' in version)
+            self.scheduled('update-hidden')
+            self.assertEqual(self.version(), version)
+        self.assertEqual(self.node_downloads(), [0])
+
     def assert_works_on_the_bridge(self, text):
-        """The hourly synchronization goes on with 0.2.4, which has stayed current."""
+        """The hourly synchronization goes on with 0.9.0, which has stayed current."""
         self.assertEqual(self.version(), BRIDGE)
         self.edit(text)
         self.scheduled('sync-hidden')
@@ -271,39 +311,39 @@ class UpgradeTests(unittest.TestCase):
 
     def test_without_a_working_node_the_machine_stays_on_the_bridge(self):
         self.update_to_bridge()
-        self.publish_new('0.9.0', served=None)
+        self.publish_new('1.0.0', served=None)
         for hour in range(2):
             self.scheduled('update-hidden', expected=1)
             self.assert_works_on_the_bridge(f'Hour {hour} without Node.js')
             self.assertEqual(self.runtimes(), [])
-        self.assertIn(f'Skillarium 0.9.0 needs Node.js v{NODE_VERSION}, which cannot be downloaded',
+        self.assertIn(f'Skillarium 1.0.0 needs Node.js v{NODE_VERSION}, which cannot be downloaded',
                       ' '.join(self.skillarium('self-update', expected=1).split()))
         # Damaged on the way.
-        self.serve_node('0.9.0', self.archive[:-1] + b'?')
+        self.serve_node('1.0.0', self.archive[:-1] + b'?')
         self.scheduled('update-hidden', expected=1)
         self.assertEqual(self.runtimes(), [])
-        # The engine was downloaded once, and the commands of 0.2.4 go on working.
-        self.assertEqual(len([path for path in self.releases.requests if 'engine-0.9.0' in path]), 1)
+        # The engine was downloaded once, and the commands of 0.9.0 go on working.
+        self.assertEqual(len([path for path in self.releases.requests if 'engine-1.0.0' in path]), 1)
         self.assertEqual(self.app_status()['skills'][0]['name'], 'first-skill')
         self.assertIn('1. library', self.skillarium('libraries'))
         # One that does not start here is downloaded once.
         good = self.runtime, self.archive
         self.use_node('99.0.1', b'This is not a program.\n' * 1000)
-        self.publish_new('0.9.1')
+        self.publish_new('1.0.1')
         for hour in range(2):
             self.scheduled('update-hidden', expected=1)
             self.assert_works_on_the_bridge(f'Hour {hour} with a dead Node.js')
             self.assertEqual(self.runtimes(), [f'{self.runtime}.part'])
         self.assertEqual(self.node_downloads(), [0])
         # There may be none for this system at all: that is no failure.
-        self.publish_new('0.9.2', system='plan9-mips.zip')
+        self.publish_new('1.0.2', system='plan9-mips.zip')
         self.scheduled('update-hidden')
         self.assert_works_on_the_bridge('A system without Node.js')
         # Node.js works now: the machine moves on by itself, and nothing is left behind.
         self.runtime, self.archive = good
-        self.publish_new('0.9.3')
+        self.publish_new('1.0.3')
         self.scheduled('update-hidden')
-        self.assertEqual(self.version(), '0.9.3')
+        self.assertEqual(self.version(), '1.0.3')
         self.assertEqual(self.runtimes(), [f'node-v{NODE_VERSION}'])
         self.edit('Edit with Node.js')
         self.scheduled('sync-hidden')
@@ -311,21 +351,21 @@ class UpgradeTests(unittest.TestCase):
 
     def test_rollback_works_without_node(self):
         self.update_to_bridge()
-        self.publish_new('0.9.0', served=None)
+        self.publish_new('1.0.0', served=None)
         self.scheduled('update-hidden', expected=1)
         self.assertIn(f'ROLLED BACK: Skillarium {BRIDGE} -> 0.2.3', self.skillarium('rollback'))
         # latest.json names no newer release, so 0.2.3 stays until a person installs one.
         self.scheduled('update-hidden')
         self.assertEqual(self.version(), '0.2.3')
-        self.serve_node('0.9.0', self.archive)
+        self.serve_node('1.0.0', self.archive)
         self.assertIn(f'INSTALLED: Skillarium {BRIDGE}', self.skillarium('install'))
         self.scheduled('update-hidden')
-        self.assertEqual(self.version(), '0.9.0')
+        self.assertEqual(self.version(), '1.0.0')
 
     def test_a_slow_download_goes_on_with_the_next_runs(self):
         self.update_to_bridge()
-        # 0.2.4 and the new client continue the same file, however often they are killed.
-        for version, node in (('0.9.0', NODE_VERSION), ('0.9.1', '99.1.0')):
+        # 0.9.0 and the new client continue the same file, however often they are killed.
+        for version, node in (('1.0.0', NODE_VERSION), ('1.0.1', '99.1.0')):
             before = self.version()
             self.use_node(node)
             self.publish_new(version)
@@ -343,9 +383,9 @@ class UpgradeTests(unittest.TestCase):
         for name, age in (('.incoming-old', 7200), ('.incoming-new', 0)):
             (versions / name).mkdir()
             os.utime(versions / name, (time.time() - age,) * 2)
-        self.publish_new('0.9.2')
+        self.publish_new('1.0.2')
         self.scheduled('update-hidden')
-        self.assertEqual(self.installed(), ['.incoming-new', '0.9.0', '0.9.1', '0.9.2'])
+        self.assertEqual(self.installed(), ['.incoming-new', '1.0.0', '1.0.1', '1.0.2'])
 
     def start_and_kill(self, part):
         """Task Scheduler and systemd end a run that takes too long, whatever it is doing."""
@@ -369,36 +409,36 @@ class UpgradeTests(unittest.TestCase):
 
     def test_the_new_client_brings_a_new_node_before_the_switch(self):
         self.update_to_bridge()
-        self.publish_new('0.9.0')
+        self.publish_new('1.0.0')
         self.scheduled('update-hidden')
         first = [f'node-v{NODE_VERSION}']
         self.use_node('99.1.0')
-        self.publish_new('0.9.1', served=None)
+        self.publish_new('1.0.1', served=None)
         self.scheduled('update-hidden', expected=1)
         self.assertEqual(self.runtimes(), first)
-        self.serve_node('0.9.1', self.archive[:-1] + b'?')
-        self.assertIn('Skillarium 0.9.1 needs Node.js v99.1.0, which came with a wrong checksum', self.skillarium('self-update', expected=1))
+        self.serve_node('1.0.1', self.archive[:-1] + b'?')
+        self.assertIn('Skillarium 1.0.1 needs Node.js v99.1.0, which came with a wrong checksum', self.skillarium('self-update', expected=1))
         self.assertEqual(self.runtimes(), first)
         self.use_node('99.1.1', b'This is not a program.\n' * 1000)
-        self.publish_new('0.9.2')
+        self.publish_new('1.0.2')
         for _ in range(2):
             self.assertIn('which does not start on this computer', self.skillarium('self-update', expected=1))
             self.assertEqual(self.runtimes(), [*first, f'{self.runtime}.part'])
         self.assertEqual(self.node_downloads(), [0])
-        self.publish_new('0.9.3', system='plan9-mips.zip')
-        self.assertIn('Skillarium 0.9.3 has no Node.js for this system', self.skillarium('self-update'))
+        self.publish_new('1.0.3', system='plan9-mips.zip')
+        self.assertIn('Skillarium 1.0.3 has no Node.js for this system', self.skillarium('self-update'))
         self.assertIn('nothing installed', self.skillarium('install', expected=1))
-        self.assertEqual(self.version(), '0.9.0')
+        self.assertEqual(self.version(), '1.0.0')
         self.edit('Edit on the old Node.js')
         self.scheduled('sync-hidden')
         self.assertIn('Edit on the old Node.js', self.published())
         self.use_node('99.2.0')
-        for version in ('0.9.4', '0.9.5', '0.9.6'):
+        for version in ('1.0.4', '1.0.5', '1.0.6'):
             self.publish_new(version)
             self.scheduled('update-hidden')
             self.assertEqual(self.version(), version)
         # Nothing kept for a rollback needs the first Node.js any more.
-        self.assertEqual(self.installed(), ['0.9.4', '0.9.5', '0.9.6'])
+        self.assertEqual(self.installed(), ['1.0.4', '1.0.5', '1.0.6'])
         self.assertEqual(self.runtimes(), ['node-v99.2.0'])
         self.scheduled('sync-hidden')
         self.assertTrue(self.lib.installed().exists())
@@ -412,8 +452,8 @@ class UpgradeTests(unittest.TestCase):
     def test_a_node_that_stopped_working_is_replaced_before_a_switch(self):
         self.update_to_bridge()
         first = self.runtime, self.archive
-        # Under 0.2.4, then under the new client: what lies in runtime/ is started before the switch.
-        for version, node, before in (('0.9.0', NODE_VERSION, BRIDGE), ('0.9.1', '99.1.0', '0.9.0')):
+        # Under 0.9.0, then under the new client: what lies in runtime/ is started before the switch.
+        for version, node, before in (('1.0.0', NODE_VERSION, BRIDGE), ('1.0.1', '99.1.0', '1.0.0')):
             if node != NODE_VERSION:
                 self.use_node(node)
             self.damage_node(node)
@@ -426,14 +466,14 @@ class UpgradeTests(unittest.TestCase):
             self.assertIn(f'Skillarium: {version}', self.skillarium('status'))
         # The same before a rollback of the new client.
         self.damage_node(NODE_VERSION)
-        served = self.releases.folder / 'v0.9.0' / first[0]
+        served = self.releases.folder / 'v1.0.0' / first[0]
         served.unlink()
-        self.assertIn('Skillarium 0.9.0 needs Node.js', self.skillarium('rollback', expected=1))
-        self.assertEqual(self.version(), '0.9.1')
+        self.assertIn('Skillarium 1.0.0 needs Node.js', self.skillarium('rollback', expected=1))
+        self.assertEqual(self.version(), '1.0.1')
         self.assertFalse((self.home / 'skip').exists())
         served.write_bytes(first[1])
-        self.assertIn('ROLLED BACK: Skillarium 0.9.1 -> 0.9.0', self.skillarium('rollback'))
-        self.assertIn('Skillarium: 0.9.0', self.skillarium('status'))
+        self.assertIn('ROLLED BACK: Skillarium 1.0.1 -> 1.0.0', self.skillarium('rollback'))
+        self.assertIn('Skillarium: 1.0.0', self.skillarium('status'))
         self.assertEqual(self.runtimes(), [f'node-v{NODE_VERSION}', 'node-v99.1.0'])
 
     def bootstrap(self, *args, expected=0):
@@ -447,27 +487,27 @@ class UpgradeTests(unittest.TestCase):
     def test_a_first_installation_brings_node_itself(self):
         self.home = self.lib.root / 'new home'
         self.lib.env['SKILLARIUM_HOME'] = str(self.home)
-        self.publish_new('0.9.0', served=None)
+        self.publish_new('1.0.0', served=None)
         self.assertIn('annot download', self.bootstrap('install', expected=1))
         self.assertEqual(self.runtimes(), [])
         # Left by a run that was killed.
         (self.home / 'runtime' / '.incoming' / 'node').mkdir(parents=True)
-        self.serve_node('0.9.0', self.archive[:-1] + b'?')
+        self.serve_node('1.0.0', self.archive[:-1] + b'?')
         self.assertIn('hecksum mismatch', self.bootstrap('install', expected=1))
         self.assertEqual(self.runtimes(), [])
-        self.serve_node('0.9.0', self.archive)
-        self.assertIn('INSTALLED: Skillarium 0.9.0', self.bootstrap('install'))
+        self.serve_node('1.0.0', self.archive)
+        self.assertIn('INSTALLED: Skillarium 1.0.0', self.bootstrap('install'))
         self.assertEqual(self.runtimes(), [f'node-v{NODE_VERSION}'])
-        self.assertIn('Skillarium: 0.9.0', self.skillarium('status'))
+        self.assertIn('Skillarium: 1.0.0', self.skillarium('status'))
         self.use_node('99.0.1', b'This is not a program.\n' * 1000)
-        self.publish_new('0.9.1')
+        self.publish_new('1.0.1')
         self.home = self.lib.root / 'third home'
         self.lib.env['SKILLARIUM_HOME'] = str(self.home)
         self.assertIn('does not start on this computer', self.bootstrap('install', expected=1))
         self.assertEqual(self.runtimes(), [])
 
     def test_app_of_the_old_release_connects_a_library_with_the_new_engine(self):
-        self.publish_new('0.9.0')
+        self.publish_new('1.0.0')
         self.update_to_bridge()
         self.scheduled('update-hidden')
         output = self.script(self.home / 'current' / 'scripts' / 'setup-client', *(

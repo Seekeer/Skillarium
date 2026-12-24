@@ -65,7 +65,7 @@ async function proxyFor(url: string): Promise<ProxyVariables> {
 let windowsSettings: Promise<string> | null = null;
 const scripted = new Map<string, Promise<ProxyVariables>>();
 
-/** The proxy of the Windows settings, as .NET gave it to the clients of 0.2.x. */
+/** The proxy of the Windows settings, as .NET gave it to the clients before 1.0. */
 async function windowsProxy(url: string): Promise<ProxyVariables> {
   if (!windows) return {};
   const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';

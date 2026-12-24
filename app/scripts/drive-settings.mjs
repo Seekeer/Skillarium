@@ -30,7 +30,7 @@ const deadline = Date.now() + 10 * 60 * 1000;
 let last = '';
 while (Date.now() < deadline) {
   const text = await summary.textContent();
-  if (text !== last && /Загружаю версию [\d.]+ — \d+%/.test(text) && !last.includes('—')) await shot('2-downloading');
+  if (text !== last && /Загружаю версию \S+ — \d+%/.test(text) && !last.includes('—')) await shot('2-downloading');
   if (/Проверяю/.test(text)) { await page.waitForTimeout(500); continue; }
   last = text;
   if (/загружена|последняя версия|не удалось/i.test(text)) break;

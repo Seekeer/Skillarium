@@ -1,4 +1,4 @@
-// The locks shared with the clients of 0.2.x and with the server's Python: the same files,
+// The locks shared with the clients before 1.0 and with the server's Python: the same files,
 // the same kind of lock (an exclusive open on Windows, flock on Linux).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

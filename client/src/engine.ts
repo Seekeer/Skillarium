@@ -1,6 +1,6 @@
 // The installed engine: versions/<version> of each release and "current", a link that
 // schedules and the skillarium command always go through. Two previous versions are kept
-// for rollback. The layout and the state files are those of 0.2.x.
+// for rollback. The layout and the state files are those of the versions before 1.0.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -148,7 +148,7 @@ interface Runtime {
   archive: { name: string; sha256: string } | null;
 }
 
-/** The Node.js an engine is pinned to (client/runtime.txt); null for the engines of 0.2.x. */
+/** The Node.js an engine is pinned to (client/runtime.txt); null for the engines before 1.0. */
 export function readRuntime(engine: string): Runtime | null {
   const file = path.join(engine, 'client', 'runtime.txt');
   if (!isFile(file)) return null;
@@ -185,7 +185,7 @@ async function startsRuntime(home: string, engine: string): Promise<boolean> {
 /**
  * Brings the Node.js of an engine in versions/; the engine becomes current only after that.
  * False: there is none for this system, as the message says. The caller holds the update lock.
- * The files in runtime/ are the same for the last version of 0.2.x, which updates to this one:
+ * The files in runtime/ are the same for 0.9.x, which updates to this one:
  *   <archive>.part   a download, continued by the next run; whole, it stays until Node.js starts
  *   .incoming        being unpacked; left by a run that was killed and replaced by the next one
  *   node-v<version>  the program started here; one that no longer does (damaged, forbidden) is replaced
@@ -281,8 +281,8 @@ async function readFeed(channel: Channel, version: string): Promise<Feed> {
     if (!release) throw new Failure('No Skillarium releases published.');
     folder = `${releasesUrl()}/download/${String(release.tag_name)}`;
   }
-  // feed.json describes its own release. latest.json is alone in the releases before 0.2.4;
-  // now it goes on naming the last 0.2.x, for the clients that cannot bring Node.js.
+  // feed.json describes its own release. latest.json is alone in the releases before 0.9.0;
+  // now it goes on naming the last 0.9.x, for the clients that cannot bring Node.js.
   let url = `${folder}/feed.json`;
   let response = await request({ url });
   if (response.status === 404) {
