@@ -50,8 +50,8 @@ if [[ -n "$library_arg" || -n "${SKILLARIUM_LIBRARY:-}" ]] || is_library "$engin
 # A disconnected library must not come back through a run that only started with it.
 if [[ "$explicit" == true ]]; then command_library=$repo; else command_library=''; fi
 
-# Opens the lock of one library clone ($1) on a new descriptor, stored in library_lock_fd;
-# fails while another run holds it.
+# Opens the lock of one library clone ($1) on a new descriptor, stored in library_lock_fd.
+# Returns 2 while another run holds it, 1 when the clone cannot be read (Git says why).
 open_library_lock() {
     local path
     path=$(git -C "$1" rev-parse --git-path agent-skills-sync.lock) || return 1
@@ -59,11 +59,14 @@ open_library_lock() {
     exec {library_lock_fd}>"$path" || return 1
     flock -n "$library_lock_fd" && return 0
     exec {library_lock_fd}>&-
-    return 1
+    return 2
 }
 
 if [[ "$mode" != --install && "$mode" != --sync-only && "$mode" != --link-only ]]; then
-    open_library_lock "$repo" || { echo 'Another sync is running; skipped.'; exit 0; }
+    open_library_lock "$repo" || {
+        (($? == 2)) || exit 1
+        echo 'Another sync is running; skipped.'; exit 0
+    }
 fi
 
 source "$engine/scripts/client.sh"
@@ -85,8 +88,22 @@ esac
 # failure is reported without stopping the others. Returns 2 when another run holds it.
 sync_library_clone() {
     local repo=$1 errors message code=0
-    if ! open_library_lock "$repo"; then echo "Another sync of $repo is running; skipped."; return 2; fi
-    errors=$(mktemp) || { exec {library_lock_fd}>&-; return 1; }
+    errors=$(mktemp) || return 1
+    # Git may refuse the clone already here; it explains that in several lines.
+    if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>"$errors"; then
+        cat -- "$errors" >&2
+        write_sync_status "$repo" false "$(<"$errors")"
+        echo "WARNING: Git cannot read the library ($repo)" >&2
+        rm -f -- "$errors"
+        return 1
+    fi
+    open_library_lock "$repo" || code=$?
+    if ((code)); then
+        rm -f -- "$errors"
+        if ((code == 2)); then echo "Another sync of $repo is running; skipped."; return 2; fi
+        write_sync_status "$repo" false 'Cannot open the synchronization lock.'
+        return 1
+    fi
     if sync_repository 2>"$errors"; then
         cat -- "$errors" >&2
         write_sync_status "$repo" true

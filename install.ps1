@@ -35,10 +35,27 @@ $explicit = [bool]($Library -or $env:SKILLARIUM_LIBRARY -or (Test-LibraryFolder 
 # A disconnected library must not come back through a run that only started with it.
 $commandLibrary = if ($explicit) { $repo } else { '' }
 
+# Git's own words go to the console as before, and into the failure: the synchronization
+# status keeps it for the app and `skillarium libraries`.
 function Invoke-Git {
     param([string[]]$GitArgs, [string]$Directory = $repo)
-    $output = & git -C $Directory @GitArgs
-    if ($LASTEXITCODE -ne 0) { throw "git failed (exit $LASTEXITCODE)." }
+    $words = New-Object 'Collections.Generic.List[string]'
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & git -C $Directory @GitArgs 2>&1 | ForEach-Object {
+            if ($_ -isnot [Management.Automation.ErrorRecord]) { return $_ }
+            $line = [string]$_.TargetObject
+            [Console]::Error.WriteLine($line)
+            if ($line.Trim()) { $words.Add($line.Trim()) }
+        }
+        $code = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previous }
+    if ($code -ne 0) {
+        $reason = [regex]::Replace((@($words | Select-Object -Last 8) -join "`n"), '(?<=://)[^/@\s]+@', '')
+        if ($reason) { throw "git failed (exit $code): $reason" }
+        throw "git failed (exit $code)."
+    }
     return $output
 }
 
@@ -55,9 +72,11 @@ function Open-LibraryLock {
 function Sync-LibraryClone {
     param([string]$Path)
     $repo = $Path
-    $libraryLock = Open-LibraryLock
-    if (-not $libraryLock) { Write-Output "Another sync of $Path is running; skipped."; $script:busy = $true; return }
+    $libraryLock = $null
     try {
+        # Git may refuse the clone already here.
+        $libraryLock = Open-LibraryLock
+        if (-not $libraryLock) { Write-Output "Another sync of $Path is running; skipped."; $script:busy = $true; return }
         Sync-Repository
         Write-SyncStatus -Path $Path -Ok $true
     } catch {
@@ -65,7 +84,7 @@ function Sync-LibraryClone {
         Write-Warning "$($_.Exception.Message) ($Path)"
         Write-SyncStatus -Path $Path -Ok $false -Message $_.Exception.Message
         $script:failed = $true
-    } finally { $libraryLock.Dispose() }
+    } finally { if ($libraryLock) { $libraryLock.Dispose() } }
 }
 
 $lock = $null

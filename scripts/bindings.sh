@@ -756,8 +756,9 @@ cmd_status() {
 # --- Connected libraries: order, preferred copies, disconnection -------------------------
 
 sync_status_path() {
-    local directory
-    directory=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    # Not through Git where possible: the failure to record may be its refusal to read the clone.
+    local directory="$1/.git"
+    [[ -d "$directory" ]] || directory=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
     printf '%s\n' "$directory/agent-skills-sync-status.json"
 }
 

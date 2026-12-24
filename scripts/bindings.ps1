@@ -809,7 +809,11 @@ function Get-LibraryStatus {
 
 function Get-SyncStatusPath {
     param([string]$Path)
-    $directory = Invoke-QuietGit -Directory $Path -GitArgs @('rev-parse', '--absolute-git-dir')
+    # Not through Git where possible: the failure to record may be its refusal to read the clone.
+    $directory = [IO.Path]::Combine($Path, '.git')
+    if (-not [IO.Directory]::Exists($directory)) {
+        $directory = Invoke-QuietGit -Directory $Path -GitArgs @('rev-parse', '--absolute-git-dir')
+    }
     if (-not $directory) { return $null }
     return (Join-Path ([string]$directory) 'agent-skills-sync-status.json')
 }
