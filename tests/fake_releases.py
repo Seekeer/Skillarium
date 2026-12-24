@@ -4,7 +4,8 @@ Serves  /releases/latest/download/<file>   (newest stable release)
         /releases/download/v<version>/<file>
         /api/releases                       (newest first, pre-releases included)
 Releases are built from the working tree with release/build_engine.py, so the
-tests run the engine as it is now. Faults cut a download short.
+tests run the engine as it is now. Faults cut a download short. The archives of Node.js can
+be continued (Range), and /node-dist/ stands in for nodejs.org.
 """
 import json
 from pathlib import Path
@@ -52,21 +53,27 @@ class FakeReleases:
         self.releases = []  # (version, prerelease), oldest first
         self.faults = {}
         self.requests = []
+        self.ranges = []  # (file, first byte asked for) of the Node.js archives
+        self.silence = threading.Event()
         self.files = worktree_files()
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler())
+        self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f'http://127.0.0.1:{self.server.server_port}'
         self.releases_url = self.base + '/releases'
         self.api_url = self.base + '/api'
 
     def stop(self):
+        self.silence.set()
         self.server.shutdown()
         self.server.server_close()
 
     def env(self):
-        return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url}
+        return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url,
+                'SKILLARIUM_NODE_DIST': self.base + '/node-dist'}
 
-    def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False):
+    def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False, files=None, frozen=None):
+        """frozen: the version latest.json goes on naming, as in the releases that need Node.js."""
         out = self.folder / ('v' + version)
         apps = []
         if app or corrupt_app:
@@ -75,7 +82,8 @@ class FakeReleases:
             for name in (f'Skillarium-Setup-{version}.exe', f'Skillarium-{version}.AppImage'):
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
-        feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=self.files)
+        latest = (self.folder / ('v' + frozen) / 'latest.json').read_bytes() if frozen else None
+        feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files or self.files, latest=latest)
         if corrupt_app:
             for path in apps:
                 path.write_bytes(b'tampered installer')
@@ -128,6 +136,25 @@ class FakeReleases:
                     releases.faults['truncate'] -= 1
                     # The connection drops halfway through the archive.
                     return self.send(200, data[:len(data) // 2], declared=len(data))
-                self.send(200, data)
+                if not name.startswith('node-v'):
+                    return self.send(200, data)
+                # Continued like on GitHub and nodejs.org.
+                asked = self.headers.get('Range')
+                first = int(asked.removeprefix('bytes=').rstrip('-')) if asked else 0
+                releases.ranges.append((name, first))
+                if first >= len(data):
+                    return self.send(416)
+                self.send_response(206 if asked else 200)
+                self.send_header('Content-Length', str(len(data) - first))
+                if asked:
+                    self.send_header('Content-Range', f'bytes {first}-{len(data) - 1}/{len(data)}')
+                self.end_headers()
+                stop = releases.faults.get('stop', len(data))  # the server falls silent after so many bytes
+                try:
+                    self.wfile.write(data[first:first + stop])
+                    if first + stop < len(data):
+                        releases.silence.wait(120)
+                except OSError:
+                    pass  # the client gave up
 
         return Handler

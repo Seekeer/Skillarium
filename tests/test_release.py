@@ -10,6 +10,8 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'release'))
+import build_engine  # noqa: E402
 
 
 class ReleaseTests(unittest.TestCase):
@@ -38,6 +40,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(sorted(archive.namelist()), sorted(names))
             feed = json.loads((Path(first) / 'latest.json').read_text(encoding='utf-8'))
             self.assertEqual(feed['version'], version)
+            self.assertEqual((Path(first) / 'feed.json').read_bytes(), (Path(first) / 'latest.json').read_bytes())
             self.assertEqual(feed['format'], {'min': 1, 'max': 1})
             self.assertEqual((Path(first) / 'skillarium.sh').read_bytes(),
                              subprocess.run(['git', '-C', str(ROOT), 'show', 'HEAD:scripts/skillarium.sh'],
@@ -48,6 +51,18 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(entry['file'], file)
                 self.assertTrue(entry['url'].endswith(f'/v{version}/{file}'))
                 self.assertEqual(entry['sha512'], hashlib.sha512((Path(first) / file).read_bytes()).hexdigest())
+
+    def test_an_engine_that_needs_node_never_stands_in_latest_json(self):
+        files = [*build_engine.engine_files(), ('client/runtime.txt', 0o644, b'node 99.0.0\n')]
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / 'out'
+            for latest in (None, b'{"version": "1.0.0"}'):
+                with self.assertRaisesRegex(SystemExit, 'must go on naming 0.9.0'):
+                    build_engine.build('1.0.0', out, files=files, latest=latest)
+                self.assertFalse(out.exists())
+            build_engine.build('1.0.0', out, files=files, latest=b'{"version": "0.9.0"}')
+            self.assertEqual((out / 'latest.json').read_bytes(), b'{"version": "0.9.0"}')
+            self.assertEqual(json.loads((out / 'feed.json').read_text(encoding='utf-8'))['version'], '1.0.0')
 
     def test_version_must_match_the_app(self):
         with tempfile.TemporaryDirectory() as out:

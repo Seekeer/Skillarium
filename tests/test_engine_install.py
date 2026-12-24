@@ -1,22 +1,60 @@
 """Engine installation from releases: versions/<v> + current, self-update,
-checksum and download failures, rollback, channels and library format.
+checksum and download failures, rollback, channels and library format, and the
+Node.js that later engines need before one of them becomes current.
 
 Releases come from tests/fake_releases.py; every machine path is a temporary
 HOME, so the real profile and PATH are never touched.
 """
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
+import time
 import unittest
+import zipfile
 
 from fake_releases import FakeReleases
 from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, TEST_TASK
 
 WINDOWS = os.name == 'nt'
+NODE = '99.0.0'
+NODE_ARCHIVE = f'node-v{NODE}-win-x64.zip' if WINDOWS else f'node-v{NODE}-linux-x64.tar.gz'
+
+
+def node_program(folder, answer='v' + NODE):
+    """A stand-in for Node.js: a program that answers any question with its version."""
+    if not WINDOWS:
+        return f'#!/bin/sh\necho {answer}\n'.encode()
+    program = Path(folder) / f'node {answer}.exe'
+    source = f'public class Program {{ public static void Main() {{ System.Console.WriteLine("{answer}"); }} }}'
+    subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-Command',
+                    f"Add-Type -TypeDefinition '{source}' -OutputAssembly '{program}' -OutputType ConsoleApplication"],
+                   check=True, capture_output=True)
+    return program.read_bytes()
+
+
+def node_archive(program):
+    """Packed like the archives of nodejs.org, with half a megabyte of ballast to interrupt."""
+    data, name = io.BytesIO(), f'node-v{NODE}'
+    ballast = os.urandom(500_000)
+    if WINDOWS:
+        with zipfile.ZipFile(data, 'w') as archive:
+            for path, content in (('node.exe', program), ('LICENSE', ballast)):
+                archive.writestr(f'{name}-win-x64/{path}', content)
+        return data.getvalue()
+    with tarfile.open(fileobj=data, mode='w:gz') as archive:
+        for path, content, mode in (('bin/node', program, 0o755), ('LICENSE', ballast, 0o644)):
+            info = tarfile.TarInfo(f'{name}-linux-x64/{path}')
+            info.size, info.mode = len(content), mode
+            archive.addfile(info, io.BytesIO(content))
+    return data.getvalue()
 
 
 class EngineInstall:
@@ -131,6 +169,171 @@ class EngineInstall:
         self.assertIn('INSTALLED', status)
         self.assertIn('mode: read-only', self.run_skillarium('status', env=env))
 
+    # --- Engines that need Node.js: this version brings it before it hands over ------------------
+    def publish_with_node(self, version, archive, served=None, pins=None):
+        """An engine pinned to the Node.js in archive; served: what the release really has."""
+        pins = pins or f'node {NODE}\n{NODE_ARCHIVE.split("-", 2)[2]} {hashlib.sha256(archive).hexdigest()}\n'
+        files = [*self.releases.files, ('client/runtime.txt', 0o644, pins.encode())]
+        self.releases.publish(version, files=files, frozen='0.9.0')
+        if served != b'':
+            self.serve_node(version, served or archive)
+
+    def serve_node(self, version, archive):
+        (self.releases.folder / ('v' + version) / NODE_ARCHIVE).write_bytes(archive)
+
+    def runtimes(self):
+        folder = self.home / 'runtime'
+        return sorted(item.name for item in folder.iterdir()) if folder.is_dir() else []
+
+    def install_this_version(self):
+        self.releases.publish('0.9.0')
+        self.run_skillarium('install')
+
+    def test_node_arrives_before_the_engine_that_needs_it(self):
+        self.install_this_version()
+        archive = node_archive(node_program(self.root))
+        self.publish_with_node('1.0.0', archive)
+        self.assertIn('UPDATED: Skillarium 0.9.0 -> 1.0.0', self.run_skillarium('self-update'))
+        self.assertEqual(self.version(), '1.0.0')
+        self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
+        self.assertEqual(sorted(item.name for item in (self.home / 'runtime' / f'node-v{NODE}').iterdir()),
+                         ['LICENSE', 'node.exe' if WINDOWS else 'node'])
+        # The version keeps the feed that describes it, not the one for the clients before 0.9.0.
+        release = json.loads((self.home / 'current' / 'release.json').read_text(encoding='utf-8'))
+        self.assertEqual(release['version'], '1.0.0')
+        # Back here and forward again: the bad release is skipped, a newer one finds its Node.js.
+        self.assertIn('ROLLED BACK: Skillarium 1.0.0 -> 0.9.0', self.run_skillarium('rollback'))
+        self.assertIn('rolled back', self.run_skillarium('self-update'))
+        self.assertEqual(self.version(), '0.9.0')
+        self.publish_with_node('1.0.1', archive)
+        self.assertIn('UPDATED: Skillarium 0.9.0 -> 1.0.1', self.run_skillarium('self-update'))
+        self.assertEqual(self.releases.ranges, [(NODE_ARCHIVE, 0)])
+
+    def test_releases_are_chosen_by_their_own_feed(self):
+        self.install_this_version()
+        self.publish_with_node('1.0.0', node_archive(node_program(self.root)))
+        # A release before 0.9.0 has latest.json alone, and it can still be asked for.
+        self.releases.publish('0.2.3')
+        (self.releases.folder / 'v0.2.3' / 'feed.json').unlink()
+        self.assertIn('INSTALLED: Skillarium 0.2.3', self.run_skillarium('install', '--version', '0.2.3'))
+        self.assertIn('INSTALLED: Skillarium 1.0.0', self.run_skillarium('install', '--version', '1.0.0'))
+        # Never another version than the one asked for.
+        (self.releases.folder / 'v1.0.0' / 'feed.json').unlink()
+        self.assertIn('invalid release feed', self.run_skillarium('install', '--version', '1.0.0', expected=1).lower())
+        self.assertEqual(self.version(), '1.0.0')
+
+    def assert_stays(self, reason, expected=1):
+        output = self.run_skillarium('self-update', expected=expected)
+        self.assertIn(reason, ' '.join(output.split()))
+        self.assertEqual(self.version(), '0.9.0')
+        self.assertIn('Skillarium: 0.9.0 (stable)', self.run_skillarium('status'))
+
+    def test_without_a_working_node_this_version_stays(self):
+        self.releases.publish('0.2.3')
+        self.run_skillarium('install')
+        self.releases.publish('0.9.0')
+        self.run_skillarium('self-update')
+        archive = node_archive(node_program(self.root))
+        self.publish_with_node('1.0.0', archive, served=b'')
+        for _ in range(2):
+            self.assert_stays('cannot be downloaded')
+            self.assertEqual(self.runtimes(), [])
+        # Damaged on the way: nothing useless is kept.
+        self.serve_node('1.0.0', archive[:-1] + b'?')
+        self.assert_stays('came with a wrong checksum')
+        self.assertEqual(self.runtimes(), [])
+        # The engine itself was downloaded once and waits.
+        self.assertEqual(len([path for path in self.releases.requests if 'engine-1.0.0' in path]), 1)
+        self.assertEqual(self.installed(), ['0.2.3', '0.9.0', '1.0.0'])
+        # The release that could not start is no obstacle for a rollback.
+        self.assertIn('ROLLED BACK: Skillarium 0.9.0 -> 0.2.3', self.run_skillarium('rollback'))
+        self.assertIn('INSTALLED: Skillarium 0.9.0', self.run_skillarium('install', '--version', '0.9.0'))
+        self.serve_node('1.0.0', archive)
+        self.assertIn('UPDATED: Skillarium 0.9.0 -> 1.0.0', self.run_skillarium('self-update'))
+        self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
+
+    def test_a_node_that_does_not_start_is_kept_packed_and_tried_again(self):
+        self.install_this_version()
+        broken = node_archive(b'This is not a program.\n' * 100)
+        self.publish_with_node('1.0.0', broken)
+        for _ in range(2):
+            self.assert_stays('does not start on this computer')
+            self.assertEqual(self.runtimes(), [NODE_ARCHIVE + '.part'])
+        self.assertEqual(self.releases.ranges, [(NODE_ARCHIVE, 0)])
+        # A program that starts but is something else does not count either.
+        self.publish_with_node('1.0.1', node_archive(node_program(self.root, 'v1.0.0')))
+        # What was kept is not what this release is pinned to: it goes, and the next run starts over.
+        self.assert_stays('came with a wrong checksum')
+        self.assert_stays('does not start on this computer (v1.0.0)')
+        self.publish_with_node('1.0.2', node_archive(node_program(self.root)))
+        self.assert_stays('came with a wrong checksum')
+        self.assertIn('UPDATED: Skillarium 0.9.0 -> 1.0.2', self.run_skillarium('self-update'))
+        self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
+
+    def test_a_node_that_stopped_working_is_replaced_before_the_switch(self):
+        self.install_this_version()
+        good = node_program(self.root)
+        archive = node_archive(good)
+        program = self.home / 'runtime' / f'node-v{NODE}' / ('node.exe' if WINDOWS else 'node')
+        program.parent.mkdir(parents=True)
+        # Damaged, or another program under this name: neither lets current switch.
+        for content in (b'This is not a program.\n', node_program(self.root, 'v1.0.0')):
+            program.write_bytes(content)
+            program.chmod(0o755)
+            self.publish_with_node('1.0.0', archive, served=b'')
+            self.assert_stays('cannot be downloaded')
+        self.serve_node('1.0.0', archive)
+        self.assertIn('UPDATED: Skillarium 0.9.0 -> 1.0.0', self.run_skillarium('self-update'))
+        self.assertEqual(program.read_bytes(), good)
+        self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
+        # The same before a rollback to a version that needs it.
+        self.run_skillarium('install', '--version', '0.9.0')
+        program.write_bytes(b'This is not a program.\n')
+        (self.releases.folder / 'v1.0.0' / NODE_ARCHIVE).unlink()
+        self.assertIn('cannot be downloaded', self.run_skillarium('rollback', expected=1))
+        self.assertEqual(self.version(), '0.9.0')
+        self.assertFalse((self.home / 'skip').exists())
+        self.serve_node('1.0.0', archive)
+        self.assertIn('ROLLED BACK: Skillarium 0.9.0 -> 1.0.0', self.run_skillarium('rollback'))
+        self.assertEqual(program.read_bytes(), good)
+
+    def test_a_system_without_node_skips_the_release(self):
+        self.install_this_version()
+        self.publish_with_node('1.0.0', b'', served=b'', pins=f'node {NODE}\nlinux-riscv64.tar.gz {"0" * 64}\n')
+        self.assert_stays('Skillarium 1.0.0 has no Node.js for this', expected=0)
+        self.assertIn('nothing installed', self.run_skillarium('install', '--version', '1.0.0', expected=1))
+        self.assertEqual(self.version(), '0.9.0')
+        self.assertEqual(self.runtimes(), [])
+
+    def test_a_killed_download_goes_on_with_the_next_run(self):
+        self.install_this_version()
+        archive = node_archive(node_program(self.root))
+        self.publish_with_node('1.0.0', archive)
+        part = self.home / 'runtime' / (NODE_ARCHIVE + '.part')
+        self.releases.faults['stop'] = 200_000
+        sizes = []
+        for _ in range(2):
+            # Task Scheduler and systemd end a run that takes too long, whatever it is doing.
+            process = subprocess.Popen(self.command_line('self-update'), env=self.environment(), stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, start_new_session=not WINDOWS)
+            deadline = time.monotonic() + 60
+            before = sizes[-1] if sizes else 0
+            while time.monotonic() < deadline and not (part.is_file() and part.stat().st_size >= before + 100_000):
+                time.sleep(0.05)
+            if WINDOWS:
+                subprocess.run(['taskkill', '/T', '/F', '/PID', str(process.pid)], capture_output=True)
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            self.assertEqual(self.version(), '0.9.0')
+            self.assertEqual(self.runtimes(), [part.name])
+            sizes.append(part.stat().st_size)
+        self.assertGreater(sizes[1], sizes[0])
+        del self.releases.faults['stop']
+        self.assertIn('UPDATED: Skillarium 0.9.0 -> 1.0.0', self.run_skillarium('self-update'))
+        self.assertEqual(self.releases.ranges, [(NODE_ARCHIVE, first) for first in (0, *sizes)])
+        self.assertEqual(self.runtimes(), [f'node-v{NODE}'])
+
 
 @unittest.skipUnless(WINDOWS and POWERSHELL, 'Windows PowerShell unavailable')
 class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
@@ -138,16 +341,22 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         super().setUp()
         self.command = self.home / 'bin' / 'skillarium.cmd'
 
-    def run_skillarium(self, *args, expected=0, env=None, script=None):
-        arguments = [{'--channel': '-Channel', '--version': '-Version'}.get(item, item) for item in args]
+    def environment(self, env=None):
         environment = dict(os.environ, SKILLARIUM_HOME=str(self.home), APPDATA=str(self.root / 'appdata'),
                            SKILLARIUM_TASK_NAME=TEST_TASK, SKILLARIUM_UPDATE_TASK=TEST_TASK + '-Update',
                            **self.releases.env(), **(env or {}))
         if not env:
             environment.pop('SKILLARIUM_LIBRARY', None)
-        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                                 '-File', str(script or ROOT / 'scripts' / 'skillarium.ps1'), *arguments],
-                                env=environment, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        return environment
+
+    def command_line(self, *args, script=None):
+        arguments = [{'--channel': '-Channel', '--version': '-Version'}.get(item, item) for item in args]
+        return [POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                '-File', str(script or ROOT / 'scripts' / 'skillarium.ps1'), *arguments]
+
+    def run_skillarium(self, *args, expected=0, env=None, script=None):
+        result = subprocess.run(self.command_line(*args, script=script), env=self.environment(env),
+                                capture_output=True, text=True, encoding='utf-8', errors='replace')
         output = result.stdout + result.stderr
         if expected is not None:
             self.assertEqual(result.returncode, expected, output)
@@ -310,12 +519,18 @@ class BashEngineInstallTests(EngineInstall, unittest.TestCase):
         super().setUp()
         self.command = self.root / 'bin' / 'skillarium'
 
-    def run_skillarium(self, *args, expected=0, env=None):
+    def environment(self, env=None):
         environment = dict(os.environ, SKILLARIUM_HOME=str(self.home), SKILLARIUM_BIN=str(self.root / 'bin'),
                            XDG_CONFIG_HOME=str(self.root / 'config'), **self.releases.env(), **(env or {}))
         if not env:
             environment.pop('SKILLARIUM_LIBRARY', None)
-        result = subprocess.run(['bash', str(ROOT / 'scripts' / 'skillarium.sh'), *args], env=environment,
+        return environment
+
+    def command_line(self, *args):
+        return ['bash', str(ROOT / 'scripts' / 'skillarium.sh'), *args]
+
+    def run_skillarium(self, *args, expected=0, env=None):
+        result = subprocess.run(self.command_line(*args), env=self.environment(env),
                                 capture_output=True, text=True, encoding='utf-8')
         output = result.stdout + result.stderr
         if expected is not None:
