@@ -12,7 +12,10 @@ $ProgressPreference = 'SilentlyContinue' # the progress bar slows downloads down
 
 $arguments = [string[]]@($args)
 $releases = if ($env:SKILLARIUM_RELEASES) { $env:SKILLARIUM_RELEASES } else { 'https://github.com/Seekeer/Skillarium/releases' }
-$root = if ($env:SKILLARIUM_HOME) { $env:SKILLARIUM_HOME } else { Join-Path $env:LOCALAPPDATA 'Skillarium' }
+$engine = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { $null }
+$root = if ($env:SKILLARIUM_HOME) { $env:SKILLARIUM_HOME }
+    elseif ($engine -and (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $engine) 'versions'))) { Split-Path -Parent $engine }
+    else { Join-Path $env:LOCALAPPDATA 'Skillarium' }
 
 function Get-VerifiedFile {
     param([string[]]$Urls, [string]$File, [Security.Cryptography.HashAlgorithm]$Algorithm, [string]$Hash)
@@ -107,7 +110,6 @@ $client = 'client\dist\skillarium.cjs'
 $current = Join-Path $root 'current'
 $installed = Test-Path -LiteralPath (Join-Path $current 'VERSION')
 try {
-    $engine = if ($PSScriptRoot) { Split-Path -Parent $PSScriptRoot } else { $null }
     if (-not $engine -or -not (Test-Path -LiteralPath (Join-Path $engine $client))) { $engine = $current }
     if (-not (Test-Path -LiteralPath (Join-Path $engine $client))) {
         if ($installed) {

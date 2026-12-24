@@ -133,10 +133,22 @@ export interface RunOptions {
   input?: string | Buffer;
 }
 
+/**
+ * A program of PATH on Windows, as a full path: started by its bare name it would first be
+ * looked for in the current folder, which may be anyone's project.
+ */
+function findProgram(name: string): string {
+  if (!windows || path.isAbsolute(name)) return name;
+  const folders = (process.env.PATH ?? '').split(path.delimiter).map((folder) => folder.replace(/^"|"$/g, '')).filter(path.isAbsolute);
+  const found = folders.map((folder) => path.join(folder, `${name}.exe`)).find(isFile);
+  if (!found) throw new Failure(`${name} is not installed or not in PATH.`);
+  return found;
+}
+
 /** Runs a program without a console window; a program that cannot start is a Failure. */
 export function run(file: string, args: string[], options: RunOptions = {}): Promise<RunResult> {
   return new Promise((resolve, reject) => {
-    const child = spawn(file, args, { cwd: options.cwd, env: options.env ?? process.env, windowsHide: true });
+    const child = spawn(findProgram(file), args, { cwd: options.cwd, env: options.env ?? process.env, windowsHide: true });
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     child.stdout.on('data', (chunk: Buffer) => stdout.push(chunk));

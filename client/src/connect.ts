@@ -8,7 +8,7 @@ import { bindingsLock } from './bindings.ts';
 import { configuredLibraries, isLibrary, originOf, preferredLibraries, writeConfig, type ConfiguredLibrary } from './config.ts';
 import { downloadRelease, engineHome, type ReleaseFile } from './engine.ts';
 import { git, gitAnswer, tryGit } from './git.ts';
-import { storedCredential } from './hosting.ts';
+import { forgetCredentials, storedCredential } from './hosting.ts';
 import { NetworkFailure, request } from './http.ts';
 import { runInstaller } from './installer.ts';
 import { installUpdates } from './schedule.ts';
@@ -89,6 +89,7 @@ async function saveCredential(output: Output, target: Address, login: string, to
   if ((await tryGit(null, ['credential', 'approve'], { input })).code !== 0) {
     throw new Failure('The Git credential helper did not store the token.');
   }
+  forgetCredentials();
 }
 
 async function findKnown(libraries: ConfiguredLibrary[], key: string): Promise<ConfiguredLibrary | null> {

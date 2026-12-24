@@ -84,8 +84,8 @@ class UpgradeTests(unittest.TestCase):
         (folder / 'config.json').write_text(json.dumps(config), encoding='utf-8')
 
     # --- the ways a machine calls its engine ------------------------------------------------------
-    def run_command(self, command, expected=0):
-        result = subprocess.run(command, env=self.lib.env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
+    def run_command(self, command, expected=0, environment=None):
+        result = subprocess.run(command, env=environment or self.lib.env, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=300)
         output = result.stdout + result.stderr
         if expected is not None:
             self.assertEqual(result.returncode, expected, output)
@@ -111,13 +111,20 @@ class UpgradeTests(unittest.TestCase):
         return self.run_command([str(self.lib.root / 'bin' / 'skillarium'), *args], expected)
 
     def scheduled(self, launcher, expected=0):
-        """The action of the hourly task or timer: sync-hidden or update-hidden."""
+        """The action of the hourly task or timer: sync-hidden or update-hidden. It does not know
+        where Skillarium is installed but from its own path; only 0.2.3 has to be told."""
+        environment = dict(self.lib.env)
+        if self.version() != old_engine.VERSION:
+            del environment['SKILLARIUM_HOME']
+        return self.run_scheduled(launcher, expected, environment)
+
+    def run_scheduled(self, launcher, expected, environment):
         if WINDOWS:
             wscript = os.path.join(os.environ['SystemRoot'], 'System32', 'wscript.exe')
-            return self.run_command([wscript, '//B', '//NoLogo', str(self.home / 'current' / 'scripts' / (launcher + '.vbs'))], expected)
+            return self.run_command([wscript, '//B', '//NoLogo', str(self.home / 'current' / 'scripts' / (launcher + '.vbs'))], expected, environment)
         if launcher == 'sync-hidden':
-            return self.run_command(['/usr/bin/bash', str(self.home / 'current' / 'install.sh'), '--sync-only'], expected)
-        return self.run_command(['/usr/bin/bash', str(self.home / 'current' / 'scripts' / 'skillarium.sh'), 'self-update'], expected)
+            return self.run_command(['/usr/bin/bash', str(self.home / 'current' / 'install.sh'), '--sync-only'], expected, environment)
+        return self.run_command(['/usr/bin/bash', str(self.home / 'current' / 'scripts' / 'skillarium.sh'), 'self-update'], expected, environment)
 
     def app_status(self):
         """What the app of 0.2.x reads."""

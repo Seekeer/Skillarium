@@ -23,6 +23,11 @@ const OK = [200, 201, 204];
 /** Authorization headers of one run by scheme and host: libraries may live on different hosts. */
 const authorizations = new Map<string, string>();
 
+/** After Git was given another token. */
+export function forgetCredentials(): void {
+  authorizations.clear();
+}
+
 export async function apiBase(output: Output, repo: string): Promise<string> {
   const configured = await gitAnswer(repo, ['config', '--get', 'agent-skills.api']);
   if (configured) return configured.replace(/\/+$/, '');

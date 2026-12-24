@@ -10,8 +10,14 @@
 set -euo pipefail
 
 releases=${SKILLARIUM_RELEASES:-https://github.com/Seekeer/Skillarium/releases}
-home=${SKILLARIUM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/skillarium}
 client=client/dist/skillarium.cjs
+engine=''
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+    # The logical path: schedules and links written by the client keep going through current.
+    engine=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+fi
+home=${SKILLARIUM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/skillarium}
+if [[ -z "${SKILLARIUM_HOME:-}" && -n "$engine" && -d "${engine%/*}/versions" ]]; then home=${engine%/*}; fi
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -48,11 +54,6 @@ find_node() {
     die "cannot download $url"
 }
 
-engine=''
-if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
-    # The logical path: schedules and links written by the client keep going through current.
-    engine=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-fi
 if [[ -n "$engine" && -f "$engine/$client" ]]; then
     find_node "$engine"
     exec "$node" "$engine/$client" "$@"
