@@ -9,3 +9,4 @@ app/dist-app/
 app/build/
 node_modules/
 target/
+app/src-tauri/gen/

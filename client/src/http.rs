@@ -19,11 +19,13 @@ pub struct Request<'a> {
     pub body: Option<&'a str>,
     /// Largest answer accepted, in bytes.
     pub limit: u64,
+    /// Told how many bytes of the answer are there.
+    pub progress: &'a dyn Fn(usize),
 }
 
 impl<'a> Request<'a> {
     pub fn get(url: &'a str) -> Self {
-        Self { method: "GET", url, headers: &[], body: None, limit: u64::MAX }
+        Self { method: "GET", url, headers: &[], body: None, limit: u64::MAX, progress: &|_| {} }
     }
 }
 
@@ -268,9 +270,11 @@ fn send(options: &Request, url: &str, origin: &str, authorized: bool) -> Result<
     let location = answer.headers().get("location").and_then(|value| std::str::from_utf8(value.as_bytes()).ok()).unwrap_or_default().to_string();
     let status = answer.status().as_u16();
     let mut body = Vec::new();
-    let reader = answer.into_body().into_with_config().limit(u64::MAX).reader();
-    let read = reader.take(options.limit.saturating_add(1)).read_to_end(&mut body);
-    read.map_err(|error| network(format!("Cannot reach {origin}: {error}")))?;
+    let mut reader = answer.into_body().into_with_config().limit(u64::MAX).reader().take(options.limit.saturating_add(1));
+    // A part at a time, to tell the progress.
+    while (&mut reader).take(1 << 18).read_to_end(&mut body).map_err(|error| network(format!("Cannot reach {origin}: {error}")))? > 0 {
+        (options.progress)(body.len());
+    }
     if body.len() as u64 > options.limit {
         fail!("{} is too large.", options.url);
     }
@@ -294,8 +298,8 @@ pub fn request(options: &Request) -> Result<Response> {
 }
 
 /// A file or a document; any status but 200 is a Failure.
-pub fn download(url: &str) -> Result<Vec<u8>> {
-    let response = request(&Request::get(url))?;
+pub fn download(url: &str, progress: &dyn Fn(usize)) -> Result<Vec<u8>> {
+    let response = request(&Request { progress, ..Request::get(url) })?;
     if response.status != 200 {
         fail!("Download failed ({}): {url}", response.status);
     }
@@ -409,14 +413,14 @@ mod tests {
     fn answers_that_are_cut_or_too_large() {
         let cut = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nhalf";
         let (address, server) = serve(vec![cut.into()]);
-        assert!(download(&address).unwrap_err().network);
+        assert!(download(&address, &|_| {}).unwrap_err().network);
         server.join().unwrap();
         let (address, server) = serve(vec![format!("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n{}", "x".repeat(5000))]);
         let refusal = request(&Request { limit: 1000, ..Request::get(&address) }).err().unwrap();
         assert!(!refusal.network && refusal.message.contains("is too large"));
         server.join().unwrap();
         let (address, server) = serve(vec!["HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".into()]);
-        assert!(download(&address).unwrap_err().message.contains("Download failed (404)"));
+        assert!(download(&address, &|_| {}).unwrap_err().message.contains("Download failed (404)"));
         server.join().unwrap();
     }
 }

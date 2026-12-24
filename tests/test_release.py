@@ -1,4 +1,5 @@
 """Engine release archives: content, executable bits, determinism and feed."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -57,6 +58,19 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(entry['file'], file)
                 self.assertTrue(entry['url'].endswith(f'/v{version}/{file}'))
                 self.assertEqual(entry['sha512'], hashlib.sha512((Path(first) / file).read_bytes()).hexdigest())
+
+    def test_the_app_before_1_0_finds_the_new_installers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out, version = Path(folder), '1.2.3-beta.1'
+            names = {'latest.yml': f'Skillarium-Setup-{version}.exe', 'latest-linux.yml': f'Skillarium-{version}.AppImage'}
+            for name in names.values():
+                (out / name).write_bytes(name.encode())
+            build_engine.build(version, out, apps=names.values(), files=[*build_engine.engine_files()])
+            for feed, name in names.items():
+                lines = dict(line.strip().removeprefix('- ').split(': ', 1) for line in (out / feed).read_text(encoding='utf-8').splitlines()
+                             if ': ' in line)
+                digest = base64.b64encode(hashlib.sha512(name.encode()).digest()).decode()
+                self.assertEqual(lines, {'version': version, 'url': name, 'size': str(len(name)), 'path': name, 'sha512': digest})
 
     def test_a_release_needs_the_clients_of_all_systems(self):
         missing = [name for names in build_engine.CLIENTS.values() for name in names if not (ROOT / name).is_file()]

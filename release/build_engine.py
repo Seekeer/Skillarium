@@ -10,12 +10,14 @@ sources (client/build.py), each archive with those of its system. Output (in --o
   feed.json                           (read by `skillarium self-update`)
   latest.json                         (the same for the clients before 0.9.0)
 
-App installers built before (--app) are listed in the feed as well.
+App installers built before (release/build_app.py, --app) are listed in the feed as well, and
+in latest.yml and latest-linux.yml for the app before 1.0, which was made with Electron.
 
 Archives have no top-level folder: the installer unpacks them into
 versions/<version>/. A VERSION file is added at the root.
 """
 import argparse
+import base64
 import gzip
 import hashlib
 import io
@@ -119,6 +121,13 @@ def entry(path, url):
     return {'file': path.name, 'url': f'{url}/{path.name}', 'sha512': digest, 'size': path.stat().st_size}
 
 
+def electron_feed(version, path):
+    """What electron-updater of the app before 1.0 reads: that app becomes this one by itself."""
+    digest = base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+    return (f'version: {version}\nfiles:\n  - url: {path.name}\n    sha512: {digest}\n    size: {path.stat().st_size}\n'
+            f'path: {path.name}\nsha512: {digest}\n')
+
+
 def app_platform(path):
     if path.suffix == '.exe':
         return 'windows'
@@ -156,7 +165,9 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     }
     for app in apps:
         app = out / Path(app).name
-        feed['app'][app_platform(app)] = entry(app, url)
+        system = app_platform(app)
+        feed['app'][system] = entry(app, url)
+        (out / ('latest.yml' if system == 'windows' else 'latest-linux.yml')).write_bytes(electron_feed(version, app).encode())
     data = (json.dumps(feed, indent=2) + '\n').encode()
     for name in ('feed.json', 'latest.json'):
         (out / name).write_bytes(data)
@@ -164,7 +175,7 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
 
 
 def stage(version, folder):
-    """The engine as plain files with the client of this machine (the app bundles it as resources/engine)."""
+    """The engine as plain files with the client of this machine (the app carries it)."""
     client = CLIENTS['windows'] if sys.platform == 'win32' else (f'client/dist/skillarium-{platform.machine()}',)
     for name, mode, data in sorted(engine_files() + clients(client) + [('VERSION', 0o644, (version + '\n').encode())]):
         target = folder / name

@@ -17,7 +17,7 @@ use crate::links::{create_link, remove_link};
 use crate::locks::{Lock, try_lock};
 use crate::schedule::repair_updates;
 use crate::system::{
-    Failure, Output, Result, Silent, WINDOWS, copy_tree, create_folder, hex, home_dir, is_file, is_folder, is_present, join, local_app_data, names_in,
+    Failure, Output, Result, Silent, WINDOWS, base_name, copy_tree, create_folder, hex, home_dir, is_file, is_folder, is_present, join, local_app_data, names_in,
     random_id, read_text, remove_file, remove_tree, rename, run, variable, write_file, xdg_folder,
 };
 use crate::{fail, regex};
@@ -88,7 +88,7 @@ fn read_state(home: &str, name: &str) -> String {
     read_text(&join(home, &[name])).map(|text| text.trim().to_string()).unwrap_or_default()
 }
 
-fn channel_of(home: &str) -> &'static str {
+pub fn channel_of(home: &str) -> &'static str {
     if read_state(home, "channel") == "beta" { "beta" } else { "stable" }
 }
 
@@ -200,6 +200,7 @@ fn check_engine(output: &dyn Output, engine: &str) -> Result<bool> {
 // --- Releases -------------------------------------------------------------------------------
 
 struct ReleaseFile {
+    name: String,
     url: String,
     sha512: String,
     size: usize,
@@ -208,12 +209,13 @@ struct ReleaseFile {
 impl ReleaseFile {
     fn of(entry: &Value) -> Option<Self> {
         let sha512 = entry["sha512"].as_str().filter(|text| regex!("^[0-9a-f]{128}$").is_match(text))?;
-        Some(Self { url: entry["url"].as_str()?.to_string(), sha512: sha512.to_string(), size: entry["size"].as_u64()? as usize })
+        let name = base_name(entry["file"].as_str().unwrap_or("app"));
+        Some(Self { name, url: entry["url"].as_str()?.to_string(), sha512: sha512.to_string(), size: entry["size"].as_u64()? as usize })
     }
 
     /// Downloads the file and checks its size and checksum.
-    fn download(&self) -> Result<Vec<u8>> {
-        let data = download(&self.url)?;
+    fn download(&self, progress: &dyn Fn(usize)) -> Result<Vec<u8>> {
+        let data = download(&self.url, progress)?;
         if data.len() != self.size || hex(&Sha512::digest(&data)) != self.sha512 {
             fail!("Checksum mismatch for {}; nothing changed.", self.url);
         }
@@ -280,9 +282,35 @@ impl Feed {
 /// that release has no app for this system.
 pub fn download_app(engine: &str) -> Result<Option<(String, Vec<u8>)>> {
     let release: Value = read_text(&join(engine, &["release.json"])).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    let entry = &release["app"][PLATFORM];
-    let Some(file) = ReleaseFile::of(entry) else { return Ok(None) };
-    Ok(Some((crate::system::base_name(entry["file"].as_str().unwrap_or("app")), file.download()?)))
+    let Some(file) = ReleaseFile::of(&release["app"][PLATFORM]) else { return Ok(None) };
+    let data = file.download(&|_| {})?;
+    Ok(Some((file.name, data)))
+}
+
+/// The app of a release that is newer than the installed one.
+pub struct NewerApp {
+    pub version: String,
+    file: ReleaseFile,
+}
+
+impl NewerApp {
+    /// Of the newest release of the channel of this machine; None: there is none for this system.
+    pub fn find(installed: &str) -> Result<Option<Self>> {
+        let feed = Feed::read(channel_of(&engine_home()), "")?;
+        let release: Value = serde_json::from_str(&feed.document).unwrap_or_default();
+        let file = ReleaseFile::of(&release["app"][PLATFORM]);
+        Ok(file.filter(|_| is_newer(&feed.version, Some(installed)).unwrap_or(false)).map(|file| Self { version: feed.version, file }))
+    }
+
+    /// Puts the installer into an empty folder and returns its path. progress: of 100.
+    pub fn download(&self, folder: &str, progress: &dyn Fn(usize)) -> Result<String> {
+        let data = self.file.download(&|bytes| progress(bytes * 100 / self.file.size.max(1)))?;
+        remove_tree(folder)?;
+        create_folder(folder)?;
+        let installer = join(folder, &[&self.file.name]);
+        write_file(&installer, data)?;
+        Ok(installer)
+    }
 }
 
 /// Every library this machine uses: the connected ones, plus SKILLARIUM_LIBRARY when it is a
@@ -327,7 +355,7 @@ fn is_compatible(output: &dyn Output, feed: &Feed) -> Result<bool> {
 fn fetch_version(output: &dyn Output, home: &str, feed: &Feed, repair: bool) -> Result<bool> {
     let target = join(home, &["versions", &feed.version]);
     if version_of(&target).is_none() || (repair && !matches!(check_engine(&Silent, &target), Ok(true))) {
-        let archive = feed.archive.download()?;
+        let archive = feed.archive.download(&|_| {})?;
         let files = if WINDOWS { read_zip(&archive) } else { read_tar_gz(&archive) };
         let files = files.map_err(|error| Failure::new(format!("Broken archive: {} ({error})", feed.archive.url)))?;
         place_version(home, &feed.version, |folder| {

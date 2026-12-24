@@ -1,5 +1,5 @@
 // Turns the status of the client into the matrix and the problem list shown by the app.
-import type { ConflictFile, LibraryStatus, SkillRow, Status, UpdateState } from '../../shared/api.ts';
+import type { ConflictFile, LibraryStatus, SkillRow, Status, UpdateState } from './api.ts';
 
 export type Project = Status['projects'][number];
 export type ProjectEntry = Project['skills'][number];
@@ -157,7 +157,7 @@ export function moveLibrary(libraries: Pick<LibraryStatus, 'name' | 'configured'
   return names;
 }
 
-// How an agent may start a skill (main/invocation.ts): the cell text and its explanation.
+// How an agent may start a skill (src-tauri/src/invocation.rs): the cell text and its explanation.
 export const INVOCATION: Record<NonNullable<Row['invocation']>, { text: string; hint: string }> = {
   auto: { text: 'Сам и вручную', hint: 'Агент запускает скилл сам, когда задача подходит под описание; можно вызвать и командой /имя.' },
   manual: { text: 'Только вручную', hint: 'Только командой /имя: в SKILL.md указано disable-model-invocation: true, агент скилл не видит.' },
@@ -170,7 +170,7 @@ export function policyCaption(update: UpdatePolicy): string {
   return update.policy === 'auto' ? 'Принимаются сами' : 'С подтверждением';
 }
 
-// One line about app updates for the settings window (main/updates.ts states).
+// One line about app updates for the settings window (states of src-tauri/src/updates.rs).
 export function updateSummary(update: UpdateState | null): string {
   switch (update?.state) {
     case 'development': return 'Это сборка для разработки: она не обновляется. Обновления получает установленное приложение.';

@@ -1,6 +1,6 @@
 // Three-pane merge in the spirit of WinMerge: both versions aligned on top, the editable result below.
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ConflictFile, ConflictResolution } from '../../shared/api.ts';
+import type { ConflictFile, ConflictResolution } from './api.ts';
 import {
   PICKS, alignBlocks, conflictSkills, editSegments, initialSegments, lines, segmentText, type Block, type DiffBlock, type Side,
 } from './model.ts';

@@ -70,7 +70,7 @@ impl<T> At<T> for io::Result<T> {
 
 // --- Messages ------------------------------------------------------------------
 
-/// Where the client writes: the terminal for the command, a list for the app.
+/// What the client talks to: the terminal for the command, a list for the app.
 pub trait Output {
     fn out(&self, line: &str);
     fn err(&self, line: &str);
@@ -78,6 +78,11 @@ pub trait Output {
 
     fn warn(&self, message: &str) {
         self.err(&format!("WARNING: {message}"));
+    }
+
+    /// What does not belong on a command line, where other programs see it: standard input.
+    fn input(&self) -> Result<String> {
+        io::read_to_string(io::stdin()).at("-")
     }
 }
 
@@ -113,6 +118,7 @@ impl Output for Silent {
 /// Collects the messages and the JSON answer of one call of the app.
 #[derive(Default)]
 pub struct Collected {
+    pub given: String,
     pub messages: RefCell<Vec<String>>,
     pub value: RefCell<Value>,
 }
@@ -129,6 +135,10 @@ impl Output for Collected {
 
     fn json(&self, value: Value) {
         *self.value.borrow_mut() = value;
+    }
+
+    fn input(&self) -> Result<String> {
+        Ok(self.given.clone())
     }
 }
 

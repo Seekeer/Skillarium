@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::thread;
 
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use crate::git::git_answer;
@@ -12,7 +13,7 @@ use crate::system::{
 };
 use crate::{fail, regex};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ConfiguredLibrary {
     pub name: String,
     pub path: String,
