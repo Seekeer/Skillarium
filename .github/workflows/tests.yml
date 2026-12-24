@@ -62,7 +62,11 @@ jobs:
           npm run build
           npm test
       - name: Server, policy and the client on Windows with real junctions
-        run: python tests/parallel.py
+        # Not pwsh: the engine 0.2.3 of the update tests loses commands under its module path.
+        shell: powershell
+        run: |
+          python tests/parallel.py
+          exit $LASTEXITCODE
       - name: Native junctions and Task Scheduler
         shell: powershell
         run: ./tests/windows_native.ps1

@@ -143,7 +143,7 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         environment = dict(os.environ, SKILLARIUM_HOME=str(self.home), APPDATA=str(self.root / 'appdata'),
                            SKILLARIUM_TASK_NAME=TEST_TASK, SKILLARIUM_UPDATE_TASK=TEST_TASK + '-Update',
                            **self.releases.env(), **(env or {}))
-        if not env:
+        if 'SKILLARIUM_LIBRARY' not in (env or {}):
             environment.pop('SKILLARIUM_LIBRARY', None)
         result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                                  '-File', str(script or ROOT / 'scripts' / 'skillarium.ps1'), *arguments],
@@ -227,6 +227,17 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         failed = subprocess.run([wscript, '//B', '//NoLogo', str(launcher)], env=environment, timeout=180)
         self.assertNotEqual(failed.returncode, 0)
         self.assertEqual(self.version(), '0.2.0')
+
+    def test_bootstrap_under_the_module_path_of_powershell_7(self):
+        modules = Path(os.environ['ProgramFiles'], 'PowerShell', '7', 'Modules')
+        if not modules.is_dir():
+            self.skipTest('PowerShell 7 is not installed')
+        self.releases.publish('0.1.0')
+        # A program between the two PowerShells passes the variable on unchanged.
+        env = {'PSModulePath': os.pathsep.join([str(modules), os.environ.get('PSModulePath', '')])}
+        bootstrap = self.root / 'skillarium.ps1'
+        shutil.copyfile(ROOT / 'scripts' / 'skillarium.ps1', bootstrap)
+        self.assertIn('INSTALLED: Skillarium 0.1.0', self.run_skillarium('install', script=bootstrap, env=env))
 
     def test_bootstrap_scriptblock_passes_role_arguments(self):
         self.releases.publish('0.1.0')

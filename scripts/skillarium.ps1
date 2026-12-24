@@ -15,12 +15,14 @@ $releases = if ($env:SKILLARIUM_RELEASES) { $env:SKILLARIUM_RELEASES } else { 'h
 $root = if ($env:SKILLARIUM_HOME) { $env:SKILLARIUM_HOME } else { Join-Path $env:LOCALAPPDATA 'Skillarium' }
 
 function Get-VerifiedFile {
-    param([string[]]$Urls, [string]$File, [string]$Algorithm, [string]$Hash)
+    param([string[]]$Urls, [string]$File, [Security.Cryptography.HashAlgorithm]$Algorithm, [string]$Hash)
     for ($i = 0; $i -lt $Urls.Count; $i++) {
         try { Invoke-WebRequest -UseBasicParsing -Uri $Urls[$i] -OutFile $File; break }
         catch { if ($i -eq $Urls.Count - 1) { throw "Cannot download $($Urls[$i]): $($_.Exception.Message)" } }
     }
-    if ((Get-FileHash -LiteralPath $File -Algorithm $Algorithm).Hash -ne $Hash) { throw "Checksum mismatch for $($Urls[0]); nothing changed." }
+    # Not Get-FileHash: started from PowerShell 7, Windows PowerShell inherits its module path and loses that command.
+    $digest = [BitConverter]::ToString($Algorithm.ComputeHash([IO.File]::ReadAllBytes($File))).Replace('-', '')
+    if ($digest -ne $Hash) { throw "Checksum mismatch for $($Urls[0]); nothing changed." }
 }
 
 # The Node.js of an engine: from the release the engine came from, else from nodejs.org.
@@ -45,7 +47,7 @@ function Get-Node {
     [IO.Directory]::CreateDirectory((Join-Path $incoming 'node')) | Out-Null
     try {
         $file = Join-Path $incoming $archive
-        Get-VerifiedFile -Urls $urls -File $file -Algorithm SHA256 -Hash $pins['win-x64.zip']
+        Get-VerifiedFile -Urls $urls -File $file -Algorithm ([Security.Cryptography.SHA256]::Create()) -Hash $pins['win-x64.zip']
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $zip = [IO.Compression.ZipFile]::OpenRead($file)
         try {
@@ -71,7 +73,7 @@ function Get-BootstrapEngine {
     if (-not $entry -or [string]$entry.sha512 -notmatch '^[0-9a-f]{128}$') { throw "Invalid release feed: $url" }
     [IO.Directory]::CreateDirectory($Folder) | Out-Null
     $archive = Join-Path $Folder 'engine.zip'
-    Get-VerifiedFile -Urls @([string]$entry.url) -File $archive -Algorithm SHA512 -Hash ([string]$entry.sha512)
+    Get-VerifiedFile -Urls @([string]$entry.url) -File $archive -Algorithm ([Security.Cryptography.SHA512]::Create()) -Hash ([string]$entry.sha512)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::ExtractToDirectory($archive, (Join-Path $Folder 'engine'))
     return (Join-Path $Folder 'engine')

@@ -15,6 +15,7 @@ import time
 import unittest
 
 TESTS = Path(__file__).resolve().parent
+LIMIT = 600  # seconds for one test; a hanging one must not hang the others
 
 
 def cases(suite):
@@ -27,8 +28,11 @@ def cases(suite):
 
 def run(name):
     start = time.monotonic()
-    result = subprocess.run([sys.executable, '-m', 'unittest', name], cwd=TESTS, capture_output=True, text=True,
-                            encoding='utf-8', errors='replace')
+    command = [sys.executable, '-m', 'unittest', name]
+    try:
+        result = subprocess.run(command, cwd=TESTS, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=LIMIT)
+    except subprocess.TimeoutExpired:
+        result = subprocess.CompletedProcess(command, 1, '', f'No result in {LIMIT} seconds\n')
     if result.returncode:
         print(f'FAIL {name}', flush=True)
     return name, result, time.monotonic() - start

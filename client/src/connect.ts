@@ -103,13 +103,16 @@ async function findKnown(libraries: ConfiguredLibrary[], key: string): Promise<C
 // An elevated run leaves the folders it creates to the Administrators group, and Git then
 // refuses the clone to the hourly sync, which is not elevated ("dubious ownership"). Node
 // has no call for owners, so this rare repair is a few lines of PowerShell.
+// Only .NET calls: started from PowerShell 7, Windows PowerShell inherits a module path
+// without its own commands.
 const GIVE_TO_USER = `$ErrorActionPreference = 'Stop'
 $administrators = New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544'
-if ((Get-Acl -LiteralPath $env:SKILLARIUM_FOLDER).GetOwner([Security.Principal.SecurityIdentifier]) -ne $administrators) { exit 3 }
+$folder = New-Object IO.DirectoryInfo $env:SKILLARIUM_FOLDER
+if ($folder.GetAccessControl().GetOwner([Security.Principal.SecurityIdentifier]) -ne $administrators) { exit 3 }
 # Only the owner is written; the access rules stay as they are.
 $security = New-Object Security.AccessControl.DirectorySecurity
 $security.SetOwner([Security.Principal.WindowsIdentity]::GetCurrent().User)
-(New-Object IO.DirectoryInfo $env:SKILLARIUM_FOLDER).SetAccessControl($security)`;
+$folder.SetAccessControl($security)`;
 
 async function giveCloneToUser(output: Output, clone: string): Promise<void> {
   if (!windows) return;
