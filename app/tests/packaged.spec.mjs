@@ -33,9 +33,9 @@ test('deploys its engine, keeps a newer one and checks for updates', async () =>
     ...(windows ? {} : { APPIMAGE: path.join(root, 'Skillarium.AppImage') }),
   };
   for (const folder of [env.APPDATA, env.LOCALAPPDATA, env.XDG_CONFIG_HOME]) fs.mkdirSync(folder, { recursive: true });
-  const about = async () => {
+  const about = async (changes = {}) => {
     const app = await electron.launch({
-      executablePath: program, args: [`--user-data-dir=${path.join(home, 'electron')}`, ...(windows ? [] : ['--no-sandbox'])], env,
+      executablePath: program, args: [`--user-data-dir=${path.join(home, 'electron')}`, ...(windows ? [] : ['--no-sandbox'])], env: { ...env, ...changes },
     });
     try {
       const page = await app.firstWindow();
@@ -58,6 +58,14 @@ test('deploys its engine, keeps a newer one and checks for updates', async () =>
     fs.unlinkSync(current);
     fs.symlinkSync(path.join(engines, 'versions', '99.0.0'), current, 'junction');
     expect((await about()).engine.version).toBe('99.0.0');
+    // An older engine stays current until the Node.js of the app's engine is there.
+    fs.mkdirSync(path.join(engines, 'versions', '0.1.0'));
+    fs.writeFileSync(path.join(engines, 'versions', '0.1.0', 'VERSION'), '0.1.0\n');
+    fs.unlinkSync(current);
+    fs.symlinkSync(path.join(engines, 'versions', '0.1.0'), current, 'junction');
+    const nowhere = 'http://127.0.0.1:9';
+    expect((await about({ SKILLARIUM_NODE: '', SKILLARIUM_RELEASES: nowhere, SKILLARIUM_NODE_DIST: nowhere })).engine.version).toBe('0.1.0');
+    expect((await about()).engine.version).toBe(version);
   } finally {
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }

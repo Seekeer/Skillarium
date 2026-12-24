@@ -1,6 +1,10 @@
 // The packaged app lays the engine it carries out as versions/<version> + current.
-import assert from 'node:assert';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -92,5 +96,60 @@ test('an engine without its Node.js waits in versions while an older one can wor
   } finally {
     if (saved !== undefined) process.env.SKILLARIUM_NODE = saved;
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the app brings Node.js itself, over several starts, and then switches', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skillarium app engine '));
+  const saved = { ...process.env };
+  const windows = process.platform === 'win32';
+  const suffix = windows ? 'win-x64.zip' : `linux-${process.arch}.tar.gz`;
+  const name = `node-${process.version}-${suffix.replace(/\.(zip|tar\.gz)$/, '')}`;
+  const file = `node-${process.version}-${suffix}`;
+  // This Node.js, packed like the archives of nodejs.org.
+  const program = path.join(root, name, windows ? 'node.exe' : 'bin/node');
+  fs.mkdirSync(path.dirname(program), { recursive: true });
+  fs.copyFileSync(process.execPath, program);
+  fs.writeFileSync(path.join(root, name, 'LICENSE'), 'License');
+  execFileSync(windows ? path.join(process.env.SystemRoot!, 'System32', 'tar.exe') : 'tar',
+    windows ? ['-acf', file, name] : ['-I', 'gzip -1', '-cf', file, name], { cwd: root });
+  const archive = fs.readFileSync(path.join(root, file));
+  const starts: number[] = [];
+  const server = http.createServer((request, response) => {
+    const first = Number(/^bytes=(\d+)-$/.exec(request.headers.range ?? '')?.[1] ?? 0);
+    if (request.url !== `/releases/download/v0.3.0/${file}`) return void response.writeHead(404).end();
+    starts.push(first);
+    response.writeHead(first ? 206 : 200, { 'Content-Length': archive.length - first });
+    if (first) return void response.end(archive.subarray(first));
+    // The computer is switched off halfway.
+    response.write(archive.subarray(0, archive.length >> 1), () => setTimeout(() => response.destroy(), 200));
+  });
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  Object.assign(process.env, { SKILLARIUM_RELEASES: `${base}/releases`, SKILLARIUM_NODE_DIST: `${base}/dist`, NO_PROXY: '127.0.0.1' });
+  delete process.env.SKILLARIUM_NODE;
+  try {
+    const home = path.join(root, 'home');
+    const current = path.join(home, 'current');
+    await deployBundledEngine(bundle(root, '0.2.3'), home);
+    const next = bundle(root, '0.3.0', process.version.slice(1));
+    fs.writeFileSync(path.join(next, 'client', 'runtime.txt'),
+      `node ${process.version.slice(1)}\n${suffix} ${crypto.createHash('sha256').update(archive).digest('hex')}\n`);
+    await assert.rejects(deployBundledEngine(next, home, true), /Skillarium 0\.3\.0 needs Node\.js .* cannot be downloaded/);
+    assert.strictEqual(versionOf(current), '0.2.3');
+    const part = fs.statSync(path.join(home, 'runtime', `${file}.part`)).size;
+    assert.ok(part > 0);
+    assert.strictEqual(await deployBundledEngine(next, home, true), true);
+    assert.strictEqual(versionOf(current), '0.3.0');
+    assert.deepStrictEqual(starts, [0, part]);
+    assert.deepStrictEqual(fs.readdirSync(path.join(home, 'runtime')), [`node-${process.version}`]);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    for (const key of ['SKILLARIUM_RELEASES', 'SKILLARIUM_NODE_DIST', 'NO_PROXY', 'SKILLARIUM_NODE']) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 });
   }
 });
