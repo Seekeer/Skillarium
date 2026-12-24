@@ -163,17 +163,18 @@ impl Drop for Keyboard {
 
 // --- The user ----------------------------------------------------------------------
 
-/// Data the system gives about this process; aligned for structures with pointers.
-fn token_information(class: i32) -> io::Result<Vec<u64>> {
+/// Data the system gives about this process, at most this many bytes: about some classes it
+/// answers only when asked for exactly their size. Aligned for structures with pointers.
+fn token_information(class: i32, size: usize) -> io::Result<Vec<u64>> {
     let mut token: HANDLE = null_mut();
     // SAFETY: the token is closed below; the buffer is as long as the call is told.
     unsafe {
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
             return Err(io::Error::last_os_error());
         }
-        let mut data = vec![0u64; 64];
+        let mut data = vec![0u64; size.div_ceil(8)];
         let mut length = 0;
-        let done = GetTokenInformation(token, class, data.as_mut_ptr().cast(), (data.len() * 8) as u32, &mut length);
+        let done = GetTokenInformation(token, class, data.as_mut_ptr().cast(), size as u32, &mut length);
         let result = if done == 0 { Err(io::Error::last_os_error()) } else { Ok(data) };
         CloseHandle(token);
         result
@@ -181,7 +182,7 @@ fn token_information(class: i32) -> io::Result<Vec<u64>> {
 }
 
 fn with_user_sid<T>(action: impl FnOnce(PSID) -> T) -> io::Result<T> {
-    let data = token_information(TokenUser)?;
+    let data = token_information(TokenUser, 512)?;
     // SAFETY: the system filled in a TOKEN_USER; its pointer leads into the same buffer.
     Ok(action(unsafe { (*data.as_ptr().cast::<TOKEN_USER>()).User.Sid }))
 }
@@ -200,9 +201,10 @@ pub fn user_sid() -> Result<String> {
 }
 
 /// Run as administrator.
-pub fn is_elevated() -> bool {
+pub fn is_elevated() -> io::Result<bool> {
+    let data = token_information(TokenElevation, size_of::<TOKEN_ELEVATION>())?;
     // SAFETY: the system filled in a TOKEN_ELEVATION.
-    token_information(TokenElevation).is_ok_and(|data| unsafe { (*data.as_ptr().cast::<TOKEN_ELEVATION>()).TokenIsElevated != 0 })
+    Ok(unsafe { (*data.as_ptr().cast::<TOKEN_ELEVATION>()).TokenIsElevated != 0 })
 }
 
 /// Makes this user the owner of a folder of the Administrators group; false: it is not theirs.
@@ -311,6 +313,7 @@ mod tests {
     #[test]
     fn the_user_and_the_owner_of_a_folder() {
         assert!(user_sid().unwrap().starts_with("S-1-5-"));
+        is_elevated().unwrap();
         let folder = Disposable(join(&temp_dir(), &[&format!("skillarium owner {}", random_id(4))]));
         system::create_folder(&folder.0).unwrap();
         // An elevated run may create it for the group; after the call it is never the group's.

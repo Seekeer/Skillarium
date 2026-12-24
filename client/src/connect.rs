@@ -133,7 +133,7 @@ fn find_known(libraries: &[ConfiguredLibrary], key: &str) -> Result<Option<usize
 fn give_clone_to_user(output: &dyn Output, clone: &str) -> Result<()> {
     let probe = crate::git::try_git(clone, &["rev-parse", "--git-dir"])?;
     let refused = probe.code != 0 && String::from_utf8_lossy(&probe.stderr).contains("S-1-5-32-544");
-    if !refused && !crate::os::is_elevated() {
+    if !refused && !crate::os::is_elevated().at(clone)? {
         return Ok(());
     }
     for folder in [clone.to_string(), join(clone, &[".git"])].iter().filter(|folder| is_folder(folder)) {
