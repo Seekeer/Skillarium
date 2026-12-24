@@ -506,6 +506,15 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('does not start on this computer', self.bootstrap('install', expected=1))
         self.assertEqual(self.runtimes(), [])
 
+    def test_the_script_of_a_pre_release_installs_the_newest_release(self):
+        """releases/latest has an engine that runs without Node.js as long as there are only pre-releases of the new one."""
+        self.publish_new('1.0.0-beta.1', prerelease=True)
+        for name, arguments, version in (('new home', (), BRIDGE), ('beta home', ('-Channel' if WINDOWS else '--channel', 'beta'), '1.0.0-beta.1')):
+            self.home = self.lib.root / name
+            self.lib.env['SKILLARIUM_HOME'] = str(self.home)
+            self.assertIn(f'INSTALLED: Skillarium {version}', self.bootstrap('install', *arguments))
+            self.assertIn(f'Skillarium: {version}', self.skillarium('status'))
+
     def test_app_of_the_old_release_connects_a_library_with_the_new_engine(self):
         self.publish_new('1.0.0')
         self.update_to_bridge()

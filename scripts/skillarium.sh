@@ -74,7 +74,7 @@ if [[ -f "$home/current/$client" ]]; then
     "$node" "$home/current/$client" "$@" </dev/null
     exit
 elif [[ -f "$home/current/VERSION" ]]; then
-    # An engine of 0.2.x is Bash itself.
+    # An engine before 1.0 is Bash itself.
     bash "$home/current/scripts/skillarium.sh" "$@" </dev/null
     exit
 fi
@@ -90,8 +90,12 @@ curl -fsSL --retry 2 -o "$temporary/engine.tar.gz" "$url" || die "download faile
 echo "$digest  $temporary/engine.tar.gz" | sha512sum -c --quiet - >/dev/null 2>&1 || die "checksum mismatch for $url; nothing changed"
 mkdir -- "$temporary/engine"
 tar -xzf "$temporary/engine.tar.gz" -C "$temporary/engine"
-find_node "$temporary/engine"
 # This engine only installs the real one, the same release or the one asked for.
 code=0
-"$node" "$temporary/engine/$client" "$@" </dev/null || code=$?
+if [[ -f "$temporary/engine/$client" ]]; then
+    find_node "$temporary/engine"
+    "$node" "$temporary/engine/$client" "$@" </dev/null || code=$?
+else
+    bash "$temporary/engine/scripts/skillarium.sh" "$@" </dev/null || code=$?
+fi
 exit "$code"

@@ -123,19 +123,16 @@ $current = Join-Path $root 'current'
 $installed = Test-Path -LiteralPath (Join-Path $current 'VERSION')
 try {
     if (-not $engine -or -not (Test-Path -LiteralPath (Join-Path $engine $client))) { $engine = $current }
-    if (-not (Test-Path -LiteralPath (Join-Path $engine $client))) {
-        if ($installed) {
-            # An engine of 0.2.x is PowerShell itself.
-            & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass `
-                -File (Join-Path $current 'scripts\skillarium.ps1') @arguments
-            $code = $LASTEXITCODE
-            $engine = $null
-        } else {
-            $temporary = Join-Path ([IO.Path]::GetTempPath()) ('skillarium-' + [Guid]::NewGuid().ToString('N'))
-            $engine = Get-BootstrapEngine $temporary
-        }
+    if (-not $installed -and -not (Test-Path -LiteralPath (Join-Path $engine $client))) {
+        $temporary = Join-Path ([IO.Path]::GetTempPath()) ('skillarium-' + [Guid]::NewGuid().ToString('N'))
+        $engine = Get-BootstrapEngine $temporary
     }
-    if ($engine) {
+    if (-not (Test-Path -LiteralPath (Join-Path $engine $client))) {
+        # An engine before 1.0 is PowerShell itself.
+        & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass `
+            -File (Join-Path $engine 'scripts\skillarium.ps1') @arguments
+        $code = $LASTEXITCODE
+    } else {
         $node = Get-Node $engine
         # PowerShell 5.1 breaks quotes and trailing backslashes of arguments of programs.
         $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
