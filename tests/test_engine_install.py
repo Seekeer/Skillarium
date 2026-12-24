@@ -4,6 +4,7 @@ checksum and download failures, rollback, channels and library format.
 Releases come from tests/fake_releases.py; every machine path is a temporary
 HOME, so the real profile and PATH are never touched.
 """
+import base64
 import json
 import os
 from pathlib import Path
@@ -255,6 +256,21 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
         self.assertIn('after install 0', result.stdout, result.stdout + result.stderr)
         self.assertIn('after failure 1', result.stdout, result.stdout + result.stderr)
         self.assertEqual(self.version(), '0.1.0')
+
+    def test_bootstrap_passes_arguments_to_an_engine_before_1_0_unchanged(self):
+        # Such an engine stays where Node.js cannot run, and the published script goes on meeting it.
+        engine = self.home / 'current'
+        (engine / 'scripts').mkdir(parents=True)
+        (engine / 'VERSION').write_text('0.9.0\n', encoding='utf-8')
+        (engine / 'scripts' / 'skillarium.ps1').write_text('foreach ($item in $args) { "[$item]" }\nexit 7\n', encoding='utf-8')
+        arguments = ['client', '-Library', 'https://host/owner/skills.git', '-Path', 'C:\\My Skills\\', '-Name', '', '-TokenFile', 'C:\\Token\\',
+                     '\\\\host\\my share\\\\', 'say "hi" now', 'a\\"b', 'two  spaces ', "it's"]
+        block = f"([scriptblock]::Create([IO.File]::ReadAllText('{ROOT / 'scripts' / 'skillarium.ps1'}')))"
+        quoted = ' '.join(item if item.startswith('-') else "'" + item.replace("'", "''") + "'" for item in arguments)
+        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted', '-EncodedCommand',
+                                 base64.b64encode(f'& {block} {quoted}; "code $LASTEXITCODE"'.encode('utf-16-le')).decode()],
+                                env=dict(os.environ, SKILLARIUM_HOME=str(self.home)), capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.assertEqual(result.stdout.splitlines(), [*(f'[{item}]' for item in arguments), 'code 7'], result.stderr)
 
 
 @unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')

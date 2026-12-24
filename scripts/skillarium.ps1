@@ -128,9 +128,12 @@ try {
         $engine = Get-BootstrapEngine $temporary
     }
     if (-not (Test-Path -LiteralPath (Join-Path $engine $client))) {
-        # An engine before 1.0 is PowerShell itself.
+        # An engine before 1.0 is PowerShell itself. PowerShell 5.1 drops empty arguments of programs and
+        # escapes neither quotes nor a trailing backslash: -Path "C:\My Skills\" would swallow the rest.
+        $passed = @($arguments | ForEach-Object {
+            if ($_) { $_ -replace '(\\*)"', '$1$1\"' -replace '(?<=\s.*)\\+$', '$0$0' } else { '""' } })
         & (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -NoProfile -ExecutionPolicy Bypass `
-            -File (Join-Path $engine 'scripts\skillarium.ps1') @arguments
+            -File (Join-Path $engine 'scripts\skillarium.ps1') @passed
         $code = $LASTEXITCODE
     } else {
         $node = Get-Node $engine

@@ -78,6 +78,9 @@ Linux:
 curl -fsSL https://github.com/Seekeer/Skillarium/releases/latest/download/skillarium.sh | bash -s -- client --library https://gitea.example.org/owner/skills.git
 ```
 
+Пока последний стабильный выпуск — 0.9.0, первая установка на Linux идёт через её движок, в
+том числе в канал beta. Ему нужны ещё `jq` и `flock`; с выпуском 1.0.0 это требование уйдёт.
+
 Клиентская установка ставит движок и приложение того же выпуска (NSIS в
 профиль пользователя; на Linux — AppImage в `~/.local/bin` с пунктом меню),
 проверяет, что токен может писать в библиотеку, клонирует её в
