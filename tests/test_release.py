@@ -38,6 +38,7 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(sorted(archive.namelist()), sorted(names))
             feed = json.loads((Path(first) / 'latest.json').read_text(encoding='utf-8'))
             self.assertEqual(feed['version'], version)
+            self.assertEqual((Path(first) / 'feed.json').read_bytes(), (Path(first) / 'latest.json').read_bytes())
             self.assertEqual(feed['format'], {'min': 1, 'max': 1})
             self.assertEqual((Path(first) / 'skillarium.sh').read_bytes(),
                              subprocess.run(['git', '-C', str(ROOT), 'show', 'HEAD:scripts/skillarium.sh'],

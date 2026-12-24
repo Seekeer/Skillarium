@@ -5,12 +5,14 @@
 #
 # The engine of each release lives in %LOCALAPPDATA%\Skillarium\versions\<version>\;
 # current is a junction that schedules and the skillarium command always go through.
-# Two previous versions are kept for rollback. Keep this file ASCII.
+# Two previous versions are kept for rollback. Engines after 0.2.x run under a Node.js of
+# their own; this version brings it before it hands over to one. Keep this file ASCII.
 $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
 $releases = if ($env:SKILLARIUM_RELEASES) { $env:SKILLARIUM_RELEASES } else { 'https://github.com/Seekeer/Skillarium/releases' }
 $api = if ($env:SKILLARIUM_API) { $env:SKILLARIUM_API } else { 'https://api.github.com/repos/Seekeer/Skillarium' }
+$nodeSite = if ($env:SKILLARIUM_NODE_DIST) { $env:SKILLARIUM_NODE_DIST } else { 'https://nodejs.org/dist' }
 $root = if ($env:SKILLARIUM_HOME) { $env:SKILLARIUM_HOME } else { Join-Path $env:LOCALAPPDATA 'Skillarium' }
 $keep = 2
 $versionPattern = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'
@@ -143,21 +145,28 @@ function Read-Feed {
     param([string]$Channel, [string]$Version)
     if ($Version) {
         if ($Version -notmatch $versionPattern) { throw "Invalid version: $Version" }
-        $url = "$releases/download/v$Version/latest.json"
+        $folder = "$releases/download/v$Version"
     } elseif ($Channel -eq 'beta') {
         $items = Invoke-RestMethod -UseBasicParsing -Uri "$api/releases?per_page=20" -Headers @{ Accept = 'application/vnd.github+json' }
         $release = @($items | Where-Object { -not $_.draft }) | Select-Object -First 1
         if (-not $release) { throw 'No Skillarium releases published.' }
-        $url = "$releases/download/$($release.tag_name)/latest.json"
+        $folder = "$releases/download/$($release.tag_name)"
     } else {
-        $url = "$releases/latest/download/latest.json"
+        $folder = "$releases/latest/download"
+    }
+    # feed.json describes its own release. Since engines need Node.js, latest.json names the
+    # last release without it, for the clients that cannot bring one; before 0.2.4 it is alone.
+    $url = "$folder/feed.json"
+    try { $content = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content } catch [Net.WebException] {
+        if (-not $_.Exception.Response -or [int]$_.Exception.Response.StatusCode -ne 404) { throw }
+        $url = "$folder/latest.json"
+        $content = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content
     }
     # Release assets come as application/octet-stream: Content is then a byte array.
-    $content = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content
     $document = if ($content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($content) } else { [string]$content }
     $feed = $document | ConvertFrom-Json
     $entry = $feed.engine.windows
-    if ([string]$feed.version -notmatch $versionPattern -or -not $entry -or
+    if ([string]$feed.version -notmatch $versionPattern -or ($Version -and $feed.version -ne $Version) -or -not $entry -or
         [string]$entry.sha512 -notmatch '^[0-9a-f]{128}$' -or $null -eq $feed.format.max) {
         throw "Invalid release feed: $url"
     }
@@ -210,6 +219,106 @@ function Get-Release {
     } finally {
         if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
     }
+}
+
+# Brings a file to its end, from where an interrupted run stopped.
+function Receive-File {
+    param([string]$Url, [string]$File)
+    $have = if (Test-Path -LiteralPath $File) { (Get-Item -LiteralPath $File).Length } else { [long]0 }
+    $request = [Net.WebRequest]::Create($Url)
+    $request.Timeout = $request.ReadWriteTimeout = 30000
+    if ($have) { $request.AddRange([long]$have) }
+    try { $response = $request.GetResponse() } catch [Net.WebException] {
+        # 416: nothing is left to download.
+        if ($have -and $_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 416) { return }
+        throw
+    }
+    try {
+        if ([int]$response.StatusCode -ne 206) { $have = 0 }
+        $target = [IO.File]::Open($File, $(if ($have) { 'Append' } else { 'Create' }))
+        try {
+            $response.GetResponseStream().CopyTo($target)
+            if ($response.ContentLength -ge 0 -and $target.Length -lt $have + $response.ContentLength) { throw 'the connection was interrupted' }
+        } finally { $target.Dispose() }
+    } finally { $response.Dispose() }
+}
+
+function Test-Sha256 {
+    param([string]$File, [string]$Hash)
+    return (Test-Path -LiteralPath $File) -and (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash -eq $Hash
+}
+
+# Not with &: that tries the Windows shell next, whose window waits for an answer nobody sees.
+function Get-NodeVersion {
+    param([string]$Program)
+    $info = New-Object Diagnostics.ProcessStartInfo $Program, '--version'
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    try { $process = [Diagnostics.Process]::Start($info) } catch { return $_.Exception.Message }
+    $text = $process.StandardOutput.ReadToEnd().Trim()
+    $process.WaitForExit()
+    if ($process.ExitCode -ne 0) { return "exit code $($process.ExitCode)" }
+    return $text
+}
+
+# Brings the Node.js an installed version is pinned to (client\runtime.txt), so that this one
+# stays current until the next can really run. False: there is none for this system. In
+# runtime\ <archive>.part is a download the next run continues, and node-v<version> appears
+# only after its program has started here. The caller holds the update lock.
+function Install-Node {
+    param([string]$Version)
+    $engine = Join-Path $root "versions\$Version"
+    $file = Join-Path $engine 'client\runtime.txt'
+    if (-not (Test-Path -LiteralPath $file)) { return $true }
+    $pins = @{}
+    foreach ($line in [IO.File]::ReadAllLines($file)) { $key, $value = $line.Split(' '); $pins[$key] = $value }
+    $hash = $pins['win-x64.zip']
+    if (-not $hash -or -not [Environment]::Is64BitOperatingSystem) {
+        Write-Warning "Skillarium $Version has no Node.js for this Windows. Skipped."
+        return $false
+    }
+    $node = 'v' + $pins['node']
+    $name = "node-$node-win-x64"
+    $runtime = Join-Path $root 'runtime'
+    $target = Join-Path $runtime "node-$node"
+    if (Test-Path -LiteralPath (Join-Path $target 'node.exe')) { return $true }
+    [IO.Directory]::CreateDirectory($runtime) | Out-Null
+    $part = Join-Path $runtime "$name.zip.part"
+    $incoming = Join-Path $runtime '.incoming'
+    # Not Remove-Item: in Windows PowerShell 5.1 it does not find files under 8.3 names.
+    Get-ChildItem -LiteralPath $runtime -Filter '*.part' | Where-Object { $_.Name -ne "$name.zip.part" } | ForEach-Object { [IO.File]::Delete($_.FullName) }
+    if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
+    $refusal = "Skillarium $Version needs Node.js $node, which {0}. Nothing changed; the next self-update tries again."
+    if (-not (Test-Sha256 $part $hash)) {
+        Write-Host "Downloading $name.zip (once per Node.js version)..."
+        $reasons = @()
+        foreach ($url in @("$releases/download/v$Version/$name.zip", "$nodeSite/$node/$name.zip")) {
+            try { Receive-File $url $part; $reasons = @(); break } catch { $reasons += "$url - $($_.Exception.Message)" }
+        }
+        if ($reasons) { throw ($refusal -f "cannot be downloaded ($($reasons -join '; '))") }
+        if (-not (Test-Sha256 $part $hash)) {
+            [IO.File]::Delete($part)
+            throw ($refusal -f 'came with a wrong checksum')
+        }
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Directory]::CreateDirectory($incoming) | Out-Null
+    try {
+        $archive = [IO.Compression.ZipFile]::OpenRead($part)
+        try {
+            foreach ($item in @('node.exe', 'LICENSE')) {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("$name/$item"), (Join-Path $incoming $item))
+            }
+        } finally { $archive.Dispose() }
+        $answer = Get-NodeVersion (Join-Path $incoming 'node.exe')
+        if ($answer -ne $node) { throw ($refusal -f "does not start on this computer ($answer)") }
+        [IO.Directory]::Move($incoming, $target)
+    } finally {
+        if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
+    }
+    [IO.File]::Delete($part)
+    return $true
 }
 
 # Removes a junction itself, never the folder it points to.
@@ -351,6 +460,7 @@ function Invoke-Install {
     $feed = Read-Feed -Channel $channel -Version $options.Version
     if (-not (Test-Compatible $feed)) { throw "Skillarium $($feed.Version) cannot read this library; nothing installed." }
     Get-Release $feed
+    if (-not (Install-Node $feed.Version)) { throw "Skillarium $($feed.Version) cannot run here; nothing installed." }
     Set-Current $feed.Version
     Write-Text (Join-Path $root 'channel') $channel
     Remove-Item -LiteralPath (Join-Path $root 'skip') -Force -ErrorAction SilentlyContinue
@@ -377,6 +487,7 @@ function Invoke-SelfUpdate {
     }
     if (-not (Test-Compatible $feed)) { return }
     Get-Release $feed
+    if (-not (Install-Node $feed.Version)) { return }
     Set-Current $feed.Version
     Remove-OldVersions
     Write-Output "UPDATED: Skillarium $(if ($current) { $current } else { 'none' }) -> $($feed.Version)"
@@ -418,6 +529,7 @@ function Invoke-Rollback {
     $previous = Get-History | Where-Object { $_ -ne $current -and $_ -ne $skipped -and (Test-Path -LiteralPath (Join-Path $root "versions\$_\VERSION")) } |
         Select-Object -First 1
     if (-not $previous) { throw 'No previous version to roll back to.' }
+    if (-not (Install-Node $previous)) { throw "Skillarium $previous cannot run here; nothing changed." }
     Write-Text (Join-Path $root 'skip') $current
     Set-Current $previous
     Write-Output "ROLLED BACK: Skillarium $current -> $previous; $current is skipped until a newer release"

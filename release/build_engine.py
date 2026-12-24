@@ -6,8 +6,11 @@ The engine is the tracked files under ENGINE_PATHS at HEAD. Output (in --out):
   skillarium-engine-<version>.zip     (Windows)
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
-  latest.json                         (feed read by `skillarium self-update`)
-App installers built before (--app) are listed in latest.json as well.
+  latest.json                         (feed read by `skillarium self-update` up to 0.2.3)
+  feed.json                           (the same feed, read since 0.2.4: later releases need a
+                                      Node.js that 0.2.3 cannot bring, so their latest.json
+                                      goes on naming 0.2.4 and only feed.json names them)
+App installers built before (--app) are listed in the feed as well.
 
 Archives have no top-level folder: the installer unpacks them into
 versions/<version>/. A VERSION file is added at the root.
@@ -140,7 +143,8 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     for app in apps:
         app = out / Path(app).name
         feed['app'][app_platform(app)] = entry(app, url)
-    (out / 'latest.json').write_text(json.dumps(feed, indent=2) + '\n', encoding='utf-8')
+    for name in ('latest.json', 'feed.json'):
+        (out / name).write_text(json.dumps(feed, indent=2) + '\n', encoding='utf-8')
     return feed
 
 
@@ -161,7 +165,7 @@ def main():
     parser.add_argument('--base-url', default=DEFAULT_BASE_URL,
                         help='Download prefix; the tag folder v<version> is appended')
     parser.add_argument('--app', action='append', default=[], type=Path,
-                        help='App installer in --out to list in latest.json (repeatable)')
+                        help='App installer in --out to list in the feed (repeatable)')
     args = parser.parse_args()
     if not VERSION.fullmatch(args.version):
         parser.error('Version must look like 1.2.3 or 1.2.3-beta.1')

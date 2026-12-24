@@ -7,11 +7,13 @@
 #
 # The engine of each release lives in $SKILLARIUM_HOME/versions/<version>/;
 # current is a symlink switched in one rename, and schedules and the skillarium
-# command always go through it. Two previous versions are kept for rollback.
+# command always go through it. Two previous versions are kept for rollback. Engines after
+# 0.2.x run under a Node.js of their own; this version brings it before it hands over to one.
 set -euo pipefail
 
 releases=${SKILLARIUM_RELEASES:-https://github.com/Seekeer/Skillarium/releases}
 api=${SKILLARIUM_API:-https://api.github.com/repos/Seekeer/Skillarium}
+node_site=${SKILLARIUM_NODE_DIST:-https://nodejs.org/dist}
 home=${SKILLARIUM_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/skillarium}
 bin_dir=${SKILLARIUM_BIN:-$HOME/.local/bin}
 keep=2
@@ -217,23 +219,35 @@ lock() {
 
 # Reads the feed of a channel or of one version; sets f_version f_min f_max f_url f_sha f_size.
 read_feed() {
-    local wanted_channel=$1 wanted_version=${2:-} url document tag
+    local wanted_channel=$1 wanted_version=${2:-} folder url document tag status
     if [[ -n "$wanted_version" ]]; then
         valid_version "$wanted_version" || die "invalid version: $wanted_version"
-        url="$releases/download/v$wanted_version/latest.json"
+        folder="$releases/download/v$wanted_version"
     elif [[ "$wanted_channel" == beta ]]; then
         document=$(curl -fsSL --retry 2 -H 'Accept: application/vnd.github+json' "$api/releases?per_page=20") ||
             die 'cannot list Skillarium releases'
         tag=$(newest_tag <<<"$document")
         [[ -n "$tag" ]] || die 'no Skillarium releases published'
-        url="$releases/download/$tag/latest.json"
+        folder="$releases/download/$tag"
     else
-        url="$releases/latest/download/latest.json"
+        folder="$releases/latest/download"
     fi
-    document=$(curl -fsSL --retry 2 "$url") || die "cannot read $url"
+    # feed.json describes its own release. Since engines need Node.js, latest.json names the
+    # last release without it, for the clients that cannot bring one; before 0.2.4 it is alone.
+    url="$folder/feed.json"
+    document=$(curl -sSL --retry 2 -w '\n%{http_code}' "$url") || die "cannot read $url"
+    status=${document##*$'\n'}
+    document=${document%$'\n'*}
+    if [[ "$status" == 404 ]]; then
+        url="$folder/latest.json"
+        document=$(curl -fsSL --retry 2 "$url") || die "cannot read $url"
+    elif [[ "$status" != 200 ]]; then
+        die "cannot read $url: status $status"
+    fi
     IFS=$'\t' read -r f_version f_min f_max f_url f_sha f_size < <(feed_fields <<<"$document") ||
         die "invalid release feed: $url"
     valid_version "$f_version" || die "invalid version in the feed: $f_version"
+    [[ -z "$wanted_version" || "$f_version" == "$wanted_version" ]] || die "invalid release feed: $url"
     f_document=$document
     [[ "$f_min" =~ ^[1-9][0-9]*$ && "$f_max" =~ ^[1-9][0-9]*$ && "$f_size" =~ ^[0-9]+$ && "$f_sha" =~ ^[0-9a-f]{128}$ ]] ||
         die "invalid release feed: $url"
@@ -281,6 +295,61 @@ fetch_version() {
     rm -rf -- "$target"
     mv -- "$incoming/engine" "$target"
     rm -rf -- "$incoming"
+}
+
+# Brings the Node.js version $1 is pinned to (client/runtime.txt), so that this one stays
+# current until the next can really run. Fails when there is none for this system. In
+# runtime/ <archive>.part is a download the next run continues, and node-v<version> appears
+# only after its program has started here. The caller holds the update lock.
+bring_node() {
+    local version=$1 pins="$home/versions/$1/client/runtime.txt" machine node digest name part incoming url code status why answer refusal
+    [[ -f "$pins" ]] || return 0
+    machine=$(uname -m)
+    case "$machine" in x86_64) machine=x64 ;; aarch64) machine=arm64 ;; esac
+    node=v$(sed -n 's/^node //p' "$pins")
+    digest=$(sed -n "s/^linux-$machine\\.tar\\.gz //p" "$pins")
+    if [[ -z "$digest" ]]; then
+        echo "Skillarium $version has no Node.js for this system (Linux $machine). Skipped." >&2
+        return 1
+    fi
+    [[ ! -f "$home/runtime/node-$node/node" ]] || return 0
+    name="node-$node-linux-$machine"
+    part="$home/runtime/$name.tar.gz.part"
+    incoming="$home/runtime/.incoming"
+    mkdir -p -- "$home/runtime" || exit 1
+    find "$home/runtime" -maxdepth 1 -name '*.part' ! -name "$name.tar.gz.part" -delete
+    refusal="Skillarium $version needs Node.js $node, which %s. Nothing changed; the next self-update tries again."
+    if ! sha256sum -c --status - <<<"$digest  $part" 2>/dev/null; then
+        echo "Downloading $name.tar.gz (once per Node.js version)..." >&2
+        why=''
+        for url in "$releases/download/v$version/$name.tar.gz" "$node_site/$node/$name.tar.gz"; do
+            code=0
+            status=$(curl -fsSL --connect-timeout 15 --speed-limit 1 --speed-time 30 -C - -o "$part" -w '%{http_code}' "$url" 2>/dev/null) || code=$?
+            # 416: nothing is left to download. 33: this server cannot continue a file.
+            if ((code == 0)) || [[ "$status" == 416 && -s "$part" ]]; then why=''; break; fi
+            if ((code == 33)); then rm -f -- "$part"; fi
+            why+="${why:+; }$url - curl exit $code, status $status"
+        done
+        [[ -z "$why" ]] || die "$(printf "$refusal" "cannot be downloaded ($why)")"
+        if ! sha256sum -c --status - <<<"$digest  $part" 2>/dev/null; then
+            rm -f -- "$part"
+            die "$(printf "$refusal" 'came with a wrong checksum')"
+        fi
+    fi
+    rm -rf -- "$incoming"
+    mkdir -- "$incoming" || exit 1
+    if ! tar -xzf "$part" -C "$incoming" --strip-components=1 "$name/bin/node" "$name/LICENSE"; then
+        rm -rf -- "$incoming"
+        die "$(printf "$refusal" 'cannot be unpacked')"
+    fi
+    answer=$("$incoming/bin/node" --version 2>&1) || true
+    if [[ "$answer" != "$node" ]]; then
+        rm -rf -- "$incoming"
+        die "$(printf "$refusal" "does not start on this computer (${answer:0:300})")"
+    fi
+    mv -- "$incoming/bin/node" "$incoming/node" && rmdir -- "$incoming/bin" &&
+        mv -T -- "$incoming" "$home/runtime/node-$node" || exit 1
+    rm -f -- "$part"
 }
 
 # Points current at versions/<v> in one rename and records the activation order.
@@ -346,6 +415,7 @@ cmd_install() {
     read_feed "$wanted_channel" "$wanted_version"
     compatible || exit 1
     fetch_version
+    bring_node "$f_version" || die "Skillarium $f_version cannot run here; nothing installed"
     activate "$f_version"
     echo "$wanted_channel" >"$home/channel"
     rm -f -- "$home/skip"
@@ -377,6 +447,7 @@ cmd_self_update() {
     fi
     compatible || return 0
     fetch_version
+    bring_node "$f_version" || return 0
     activate "$f_version"
     prune
     echo "UPDATED: Skillarium ${current:-none} -> $f_version"
@@ -397,6 +468,7 @@ cmd_rollback() {
         done < <(tac -- "$home/history")
     fi
     [[ -n "$previous" ]] || die 'no previous version to roll back to'
+    bring_node "$previous" || die "Skillarium $previous cannot run here; nothing changed"
     echo "$current" >"$home/skip"
     activate "$previous"
     echo "ROLLED BACK: Skillarium $current -> $previous; $current is skipped until a newer release"
