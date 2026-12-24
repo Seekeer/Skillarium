@@ -22,7 +22,7 @@ use crate::source::{Source, parse_link, remote_refs};
 use crate::sync::{git_remote, is_ancestor};
 use crate::system::{
     At, Disposable, Failure, Output, Result, WINDOWS, cache_dir, copy_tree, create_folder, hex, is_file, is_folder, is_inside, is_link,
-    is_present, join, parent, random_id, real_path, rename, resolve, same_path, sleep, temp_dir, walk,
+    is_present, join, parent, random_id, real_path, rename, resolve, same_path, sleep, temp_dir, walk, without_mark,
 };
 use crate::terminal::ask;
 use crate::{fail, regex};
@@ -58,7 +58,7 @@ struct AddOptions<'a> {
 
 /// Name in SKILL.md, by the rules of the server; expected: the name it has to be, or "".
 fn skill_name_of(bytes: &[u8], expected: &str) -> Result<String> {
-    let text = std::str::from_utf8(bytes).map_err(|_| Failure::new("SKILL.md is not UTF-8 text"))?;
+    let text = without_mark(std::str::from_utf8(bytes).map_err(|_| Failure::new("SKILL.md is not UTF-8 text"))?);
     if !text.starts_with("---\n") && !text.starts_with("---\r\n") {
         fail!("Missing SKILL.md frontmatter");
     }
@@ -521,6 +521,7 @@ mod tests {
     #[test]
     fn names_in_a_frontmatter() {
         for (text, name) in [("---\nname: a-b\ndescription: d\n---\n", Some("a-b")), ("---\r\nname: 'x'\r\ndescription: d\r\n---", Some("x")),
+            ("\u{feff}---\nname: a\ndescription: d\n---\n", Some("a")),
             ("---\nname:\ndescription: d\n---", None), ("---\nname: a\n---\ndescription: d", None), ("name: a", None), ("---\nname: a", None)] {
             assert_eq!(skill_name_of(text.as_bytes(), "").ok().as_deref(), name, "{text}");
         }

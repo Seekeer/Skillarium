@@ -67,6 +67,9 @@ class AddTests(unittest.TestCase):
     def test_own_folder_is_copied_and_published(self):
         lib = self.lib
         source = self.folder()
+        # The byte order mark some Windows editors write is no part of the text, but of the content.
+        content = b'\xef\xbb\xbf' + (source / 'SKILL.md').read_bytes()
+        (source / 'SKILL.md').write_bytes(content)
         (source / '.gitignore').write_text('scratch.tmp\n')
         (source / 'scratch.tmp').write_text('local scratch file')
         output = self.add(str(source))
@@ -74,6 +77,7 @@ class AddTests(unittest.TestCase):
         self.assertIn('Опубликован коммит', output)
         self.assertIn('Пропущено по правилам Git ignore: scratch.tmp', output)
         self.assertEqual(self.published('skills/my-local/binary.dat'), b'\x00\xff\r\n')
+        self.assertEqual(self.published('skills/my-local/SKILL.md'), content)
         self.assertNotIn('scratch.tmp', lib.git(lib.remote, 'ls-tree', '-r', '--name-only', 'main'))
         self.assertTrue((source / 'SKILL.md').exists())
         self.assertTrue(lib.installed('my-local').exists())

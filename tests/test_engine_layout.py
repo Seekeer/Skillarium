@@ -98,6 +98,23 @@ class EngineLayout:
         self.run_client('sync', library=self.client)
         self.assertTrue(os.path.samefile(self.lib.installed('own-check'), own))
 
+    def test_a_foreign_link_that_looks_like_a_builtin_skill_is_kept(self):
+        shutil.copytree(ROOT / 'client' / 'skills', self.engine / 'client' / 'skills')
+        for folder, kept in (('myclient', True), ('older engine/client', False)):
+            with self.subTest(folder=folder):
+                target = self.lib.root / folder / 'skills' / 'review-skill-updates'
+                target.mkdir(parents=True)
+                link = self.lib.installed('review-skill-updates')
+                link.parent.mkdir(parents=True, exist_ok=True)
+                if WINDOWS:
+                    subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], check=True, capture_output=True)
+                else:
+                    link.symlink_to(target, target_is_directory=True)
+                output = self.run_client('sync', library=self.client, expected=1 if kept else 0)
+                self.assertEqual(f'CONFLICT (kept): {link}' in output, kept, output)
+                self.assertEqual(os.path.samefile(link, target), kept)
+                (os.rmdir if WINDOWS else os.unlink)(link)
+
     def test_environment_and_configuration_find_the_library(self):
         self.run_client('sync', env={'SKILLARIUM_LIBRARY': str(self.client)})
         self.assertTrue(self.lib.installed().exists())

@@ -41,11 +41,17 @@ fn sync_library(output: &dyn Output, repo: &str) -> Result<bool> {
     Ok(true)
 }
 
+/// Whether a link leads into client/skills of some copy of the engine.
+fn is_builtin(target: &str, name: &str) -> bool {
+    let skill = join(std::path::MAIN_SEPARATOR_STR, &["client", "skills", name]);
+    path_key(target).ends_with(&path_key(&skill))
+}
+
 /// Links one skill of the engine; false: it is linked already.
 fn link_builtin(link: &str, name: &str, target: &str) -> Result<bool> {
     match link_target(link) {
         Some(found) if same_path(&found, target) => return Ok(false),
-        Some(found) if !exists(&found) || path_key(&found).ends_with(&path_key(&join("", &["", "client", "skills", name]))) => replace_link(link, target, &found)?,
+        Some(found) if !exists(&found) || is_builtin(&found, name) => replace_link(link, target, &found)?,
         None if !is_present(link) => create_link(link, target)?,
         _ => fail!("CONFLICT (kept): {link}"),
     }
@@ -144,4 +150,17 @@ pub fn run_installer(output: &dyn Output, engine: &str, mode: Mode, given: &str)
         _ => {}
     }
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skills_of_another_engine_copy() {
+        for (folders, expected) in [(["engine", "client", "skills", "a"], true), (["engine", "myclient", "skills", "a"], false),
+            (["engine", "client", "skills", "b"], false), (["client", "skills", "x", "a"], false)] {
+            assert_eq!(is_builtin(&join(std::path::MAIN_SEPARATOR_STR, &folders), "a"), expected, "{folders:?}");
+        }
+    }
 }
