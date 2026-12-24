@@ -3,8 +3,10 @@
 #   & ([scriptblock]::Create((irm https://github.com/Seekeer/Skillarium/releases/latest/download/skillarium.ps1))) client -Library <url>
 #
 # As a file of an engine it hands its arguments to client\dist\skillarium.cjs under the
-# Node.js that engine is pinned to (client\runtime.txt); that Node is downloaded once and
-# kept in runtime\. Run from memory it uses the installed engine, or the newest release.
+# Node.js that engine is pinned to (client\runtime.txt). Only the first installation finds no
+# Node.js and downloads it here; an update brings the next one before it switches
+# (ensureRuntime in client\src\engine.ts, which also describes the files in runtime\).
+# Run from memory it uses the installed engine, or the newest release.
 # Everything else is in client\src. Windows PowerShell 5.1; keep this file ASCII.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue' # the progress bar slows downloads down tenfold
@@ -43,12 +45,18 @@ function Get-Node {
     if (Test-Path -LiteralPath $node -PathType Leaf) { return $node }
     $archive = "node-$version-win-x64.zip"
     [Console]::Error.WriteLine("Downloading $archive (once per Node.js version)...")
-    $urls = @("https://nodejs.org/dist/$version/$archive")
+    $site = if ($env:SKILLARIUM_NODE_DIST) { $env:SKILLARIUM_NODE_DIST } else { 'https://nodejs.org/dist' }
+    $urls = @("$site/$version/$archive")
     $release = Join-Path $Engine 'VERSION'
     if (Test-Path -LiteralPath $release) { $urls = @("$releases/download/v$([IO.File]::ReadAllText($release).Trim())/$archive") + $urls }
-    $incoming = Join-Path $root ('runtime\.incoming-' + [Guid]::NewGuid().ToString('N'))
-    [IO.Directory]::CreateDirectory((Join-Path $incoming 'node')) | Out-Null
+    $incoming = Join-Path $root 'runtime\.incoming'
+    [IO.Directory]::CreateDirectory($root) | Out-Null
+    try { $lock = [IO.File]::Open((Join-Path $root '.lock'), 'OpenOrCreate', 'ReadWrite', 'None') }
+    catch { throw 'Another Skillarium update is running.' }
     try {
+        # Left by a run that was killed.
+        if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
+        [IO.Directory]::CreateDirectory((Join-Path $incoming 'node')) | Out-Null
         $file = Join-Path $incoming $archive
         Get-VerifiedFile -Urls $urls -File $file -Algorithm ([Security.Cryptography.SHA256]::Create()) -Hash $pins['win-x64.zip']
         Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -59,16 +67,20 @@ function Get-Node {
                 [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $incoming "node\$name"))
             }
         } finally { $zip.Dispose() }
-        # A run started at the same time may have finished first.
-        try { [IO.Directory]::Move((Join-Path $incoming 'node'), $folder) } catch { if (-not (Test-Path -LiteralPath $node)) { throw } }
-    } finally { [IO.Directory]::Delete($incoming, $true) }
+        $answer = try { & (Join-Path $incoming 'node\node.exe') --version } catch { $_.Exception.Message }
+        if ($answer -ne $version) { throw "Node.js $version does not start on this computer: $answer" }
+        [IO.Directory]::Move((Join-Path $incoming 'node'), $folder)
+    } finally {
+        if (Test-Path -LiteralPath $incoming) { [IO.Directory]::Delete($incoming, $true) }
+        $lock.Dispose()
+    }
     return $node
 }
 
 # The newest release, unpacked into a temporary folder: it only installs the real one.
 function Get-BootstrapEngine {
     param([string]$Folder)
-    $url = "$releases/latest/download/latest.json"
+    $url = "$releases/latest/download/feed.json"
     $content = (Invoke-WebRequest -UseBasicParsing -Uri $url).Content
     # Release assets come as application/octet-stream: Content is then a byte array.
     if ($content -is [byte[]]) { $content = [Text.Encoding]::UTF8.GetString($content) }

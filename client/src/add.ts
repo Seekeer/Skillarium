@@ -83,7 +83,7 @@ async function addFolder(output: Output, engine: string, repo: string, given: st
   if (fs.lstatSync(main).isSymbolicLink()) throw new Failure('Unsupported local skill file or path');
   const name = skillNameOf(fs.readFileSync(main), options.name);
   checkName(name);
-  const lock = await libraryLock(output, repo, engine);
+  const lock = await libraryLock(output, repo);
   if (!lock) throw new Failure('Another client/server operation is running on this copy; skipped');
   const destination = skillFolder(repo, name);
   try {
@@ -350,7 +350,7 @@ async function askPolicy(): Promise<string> {
   }
 }
 
-async function addLink(output: Output, engine: string, repo: string, link: string, options: AddOptions): Promise<number> {
+async function addLink(output: Output, repo: string, link: string, options: AddOptions): Promise<number> {
   let source = await parseLink(link);
   if (source.kind === 'git') {
     if (options.path) {
@@ -374,7 +374,7 @@ async function addLink(output: Output, engine: string, repo: string, link: strin
     return 0;
   }
   const policy = options.policy || await askPolicy();
-  const lock = await libraryLock(output, repo, engine);
+  const lock = await libraryLock(output, repo);
   if (!lock) throw new Failure('Another client/server operation is running on this copy; skipped');
   try { await register(output, repo, name, source, policy, skill); } finally { lock.release(); }
   return 0;
@@ -406,7 +406,7 @@ export async function add(output: Output, engine: string, args: string[]): Promi
   };
   if (options.policy && options.policy !== 'auto' && options.policy !== 'confirm') throw new Failure('The policy is auto or confirm.', 2);
   const repo = await resolveLibrary(values.get('library') ?? '');
-  if (!isFolder(link)) return addLink(output, engine, repo, link, options);
+  if (!isFolder(link)) return addLink(output, repo, link, options);
   if (options.policy || options.path || options.ref) {
     throw new Failure('Для своей папки --policy, --path и --ref не нужны: у неё нет внешнего источника.');
   }

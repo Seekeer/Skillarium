@@ -61,7 +61,7 @@ const UPDATE_COMMANDS: Record<string, string[]> = {
   'library-status': [],
 };
 
-async function runUpdates(output: Output, engine: string, command: string, args: string[]): Promise<number> {
+async function runUpdates(output: Output, command: string, args: string[]): Promise<number> {
   const { library, rest } = splitLibrary(args);
   const names = UPDATE_COMMANDS[command]!;
   if (rest.length !== names.length) {
@@ -70,7 +70,7 @@ async function runUpdates(output: Output, engine: string, command: string, args:
   const [skill = '', commit = '', strategy = ''] = rest;
   if (command === 'resolve' && !STRATEGIES.includes(strategy)) throw new Failure('The strategy is keep-ours, take-upstream or merged.', 2);
   const repo = await resolveLibrary(library);
-  const lock = await libraryLock(output, repo, engine);
+  const lock = await libraryLock(output, repo);
   if (!lock) {
     output.out('Another sync is running; skipped.');
     return 0;
@@ -103,9 +103,9 @@ async function runLegacyInstaller(output: Output, engine: string, args: string[]
     positional = others;
   }
   const given = library ? ['--library', library] : [];
-  if (mode in UPDATE_COMMANDS && mode !== 'library-status') return runUpdates(output, engine, mode, [...given, ...positional]);
+  if (mode in UPDATE_COMMANDS && mode !== 'library-status') return runUpdates(output, mode, [...given, ...positional]);
   if (positional.length) throw new Failure(`Unexpected arguments: ${positional.join(' ')}`, 2);
-  if (mode === 'status') return runUpdates(output, engine, 'library-status', given);
+  if (mode === 'status') return runUpdates(output, 'library-status', given);
   if (mode === 'uninstall') {
     await uninstallSync(output);
     return 0;
@@ -146,10 +146,10 @@ function noArguments(args: string[], usage: string): void {
 }
 
 /** The installed engine; roles install it first, the other commands ask for it. */
-async function requireEngine(output: Output, engine: string, installMissing: boolean): Promise<string> {
+async function requireEngine(output: Output, installMissing: boolean): Promise<string> {
   if (installedEngine() === null) {
     if (!installMissing) throw new Failure('Skillarium is not installed: skillarium install.');
-    await install(output, engine);
+    await install(output);
   }
   return installedEngine()!;
 }
@@ -164,48 +164,53 @@ export async function runCommand(output: Output, engine: string, args: string[])
       const { values, positional } = parseOptions(rest, command === 'install' ? ['version', 'channel'] : ['channel']);
       noArguments(positional, `${command} [--channel stable|beta]`);
       const options = { version: values.get('version'), channel: values.get('channel') };
-      await (command === 'install' ? install : selfUpdate)(output, engine, options);
+      await (command === 'install' ? install : selfUpdate)(output, options);
       return 0;
     }
-    case 'rollback': noArguments(rest, 'rollback'); await rollback(output, engine); return 0;
+    case 'rollback': noArguments(rest, 'rollback'); await rollback(output); return 0;
     case 'enable-updates': noArguments(rest, 'enable-updates'); await installUpdates(output, engineHome()); return 0;
     case 'disable-updates': noArguments(rest, 'disable-updates'); await uninstallUpdates(output); return 0;
     case 'server': {
       if (windows) break;
-      const current = await requireEngine(output, engine, true);
+      const current = await requireEngine(output, true);
       const result = spawnSync('bash', [path.join(current, 'server', 'setup.sh'), ...rest], { stdio: 'inherit' });
       if (result.error) throw new Failure(`Cannot run bash: ${result.error.message}`);
       return result.status ?? 1;
     }
-    case 'client': return runClient(output, () => requireEngine(output, engine, true), rest);
+    case 'client': return runClient(output, () => requireEngine(output, true), rest);
     case 'sync': {
       const { library, rest: others } = splitLibrary(rest);
       noArguments(others, 'sync [--library <name>]');
-      return runInstaller(output, await requireEngine(output, engine, false), 'sync', library);
+      return runInstaller(output, await requireEngine(output, false), 'sync', library);
     }
     case 'libraries':
       if (rest.length && (rest[0] !== 'order' || rest.length < 2)) throw new Failure('Usage: skillarium libraries [order <library>...]', 2);
-      return runProjects(output, await requireEngine(output, engine, false), '', rest.length ? rest : ['libraries']);
+      await requireEngine(output, false);
+      return runProjects(output, '', rest.length ? rest : ['libraries']);
     case 'prefer':
       if (rest.length !== 2) throw new Failure('Usage: skillarium prefer <skill> <library>|auto', 2);
-      return runProjects(output, await requireEngine(output, engine, false), '', args);
+      await requireEngine(output, false);
+      return runProjects(output, '', args);
     case 'disconnect':
       if (rest.length < 1 || rest.length > 2) throw new Failure('Usage: skillarium disconnect <library> [--force]', 2);
-      return runProjects(output, await requireEngine(output, engine, false), '', args);
+      await requireEngine(output, false);
+      return runProjects(output, '', args);
     case 'updates':
     case 'review':
     case 'approve':
     case 'resolve':
-    case 'policy': return runUpdates(output, await requireEngine(output, engine, false), command, rest);
+    case 'policy':
+      await requireEngine(output, false);
+      return runUpdates(output, command, rest);
     case 'add':
       if (!rest.length || rest.some((item) => /^--?h(elp)?$/i.test(item))) {
         output.out(ADD_USAGE);
         return rest.length ? 0 : 2;
       }
-      return add(output, await requireEngine(output, engine, true), rest);
+      return add(output, await requireEngine(output, true), rest);
     case 'projects': {
       const { library, rest: others } = splitLibrary(rest);
-      return runProjects(output, engine, library, others);
+      return runProjects(output, library, others);
     }
     // The files schedules and older apps call; they work with the engine they belong to.
     case 'legacy-install': return runLegacyInstaller(output, engine, rest);

@@ -225,7 +225,7 @@ export async function connect(output: Output, engine: string, options: ConnectOp
   // lock of the links, so a parallel connection or disconnection is never lost.
   const clone = windows ? folder : canonicalPath(folder);
   let count = 0;
-  const lock = await bindingsLock(engine);
+  const lock = await bindingsLock();
   try {
     let list = await configuredLibraries();
     const current = await findKnown(list, target.key);

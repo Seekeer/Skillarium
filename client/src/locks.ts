@@ -21,8 +21,14 @@ export class Lock {
   }
 }
 
+/** The bundle and the helper lie next to each other; the app names the copy it carries. */
+let helper = path.join(path.dirname(process.argv[1] ?? ''), 'flock');
+export function useLockHelper(file: string): void {
+  helper = file;
+}
+
 /** Takes the lock, or returns null while another process holds it. */
-export function tryLock(file: string, engine: string): Lock | null {
+export function tryLock(file: string): Lock | null {
   const { O_RDWR, O_CREAT } = fs.constants;
   if (windows) {
     try {
@@ -34,7 +40,6 @@ export function tryLock(file: string, engine: string): Lock | null {
   }
   const descriptor = fs.openSync(file, O_RDWR | O_CREAT, 0o666);
   // The helper locks the open file it inherits; the lock stays with this process.
-  const helper = path.join(engine, 'client', 'dist', 'flock');
   const result = spawnSync(helper, [], { stdio: ['ignore', 'ignore', 'ignore', descriptor] });
   if (result.status === 0) return new Lock(descriptor);
   fs.closeSync(descriptor);
@@ -43,11 +48,11 @@ export function tryLock(file: string, engine: string): Lock | null {
 }
 
 /** Waits for the lock; other runs hold it for seconds. */
-export async function waitForLock(file: string, engine: string, refusal: string): Promise<Lock> {
+export async function waitForLock(file: string, refusal: string): Promise<Lock> {
   const seconds = Number(process.env.AGENT_SKILLS_LOCK_TIMEOUT || 300);
   const deadline = Date.now() + seconds * 1000;
   for (;;) {
-    const lock = tryLock(file, engine);
+    const lock = tryLock(file);
     if (lock) return lock;
     if (Date.now() > deadline) throw new Failure(refusal);
     await sleep(200);

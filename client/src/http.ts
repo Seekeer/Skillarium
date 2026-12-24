@@ -1,5 +1,6 @@
 // HTTP for the hosting API, release files and single-file skills. Certificates and the
 // proxy are the machine's own, as they were for the native clients (.NET and curl).
+import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import tls from 'node:tls';
@@ -12,6 +13,8 @@ export interface HttpRequest {
   body?: string;
   /** Largest answer accepted, in bytes. */
   limit?: number;
+  /** A successful answer goes to this file instead of memory; a partial one (206) continues it. */
+  file?: string;
 }
 
 export interface HttpResponse {
@@ -59,13 +62,34 @@ async function proxyFor(url: string): Promise<ProxyVariables> {
   return own.HTTP_PROXY || own.HTTPS_PROXY ? own : systemProxy(url).catch(() => own);
 }
 
-let windowsSettings: Promise<ProxyVariables> | null = null;
-/** The proxy of the Windows settings; a proxy script (PAC) is not read here. */
-async function windowsProxy(): Promise<ProxyVariables> {
+let windowsSettings: Promise<string> | null = null;
+const scripted = new Map<string, Promise<ProxyVariables>>();
+
+/** The proxy of the Windows settings, as .NET gave it to the clients of 0.2.x. */
+async function windowsProxy(url: string): Promise<ProxyVariables> {
   if (!windows) return {};
   const key = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
-  windowsSettings ??= run(system32('reg.exe'), ['query', key]).then((result) => parseWindowsProxy(result.stdout.toString('latin1')));
-  return windowsSettings;
+  windowsSettings ??= run(system32('reg.exe'), ['query', key]).then((result) => result.stdout.toString('latin1'));
+  const settings = await windowsSettings;
+  if (!hasProxyScript(settings)) return parseWindowsProxy(settings);
+  const { origin } = new URL(url);
+  if (!scripted.has(origin)) scripted.set(origin, askDotNet(origin));
+  return scripted.get(origin)!;
+}
+
+export function hasProxyScript(settings: string): boolean {
+  return /^\s*AutoConfigURL\s+REG_\w+\s+\S/m.test(settings);
+}
+
+/** Only .NET runs the proxy script (PAC) of the system for us. */
+export async function askDotNet(origin: string): Promise<ProxyVariables> {
+  const script = '[Net.WebRequest]::DefaultWebProxy.GetProxy([Uri]$env:SKILLARIUM_URL).AbsoluteUri';
+  const result = await run(system32('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script],
+    { env: { ...process.env, SKILLARIUM_URL: origin } });
+  const address = result.stdout.toString('latin1').trim();
+  // Without a proxy the answer is the address itself.
+  if (result.code !== 0 || !/^https?:/.test(address) || new URL(address).origin === origin) return {};
+  return { HTTP_PROXY: address, HTTPS_PROXY: address };
 }
 
 export function parseWindowsProxy(text: string): ProxyVariables {
@@ -100,17 +124,28 @@ export async function request(options: HttpRequest, redirects = 5): Promise<Http
         ...(options.body === undefined ? {} : { 'Content-Length': String(Buffer.byteLength(options.body)) }),
       },
     }, (answer) => {
+      const status = answer.statusCode ?? 0;
+      const file = options.file !== undefined && (status === 200 || status === 206)
+        ? fs.openSync(options.file, status === 206 ? 'a' : 'w') : null;
+      let open = file !== null;
+      const close = (): void => {
+        if (open) fs.closeSync(file!);
+        open = false;
+      };
+      answer.on('close', close);
       const chunks: Buffer[] = [];
       let size = 0;
       answer.on('data', (chunk: Buffer) => {
-        chunks.push(chunk);
+        if (file === null) chunks.push(chunk);
+        else fs.writeSync(file, chunk);
         size += chunk.length;
         if (options.limit !== undefined && size > options.limit) sent.destroy(new TooLarge(`${options.url} is too large.`));
       });
       answer.on('error', reject);
-      answer.on('end', () => resolve({
-        status: answer.statusCode ?? 0, body: Buffer.concat(chunks), url: options.url, location: answer.headers.location ?? '',
-      }));
+      answer.on('end', () => {
+        close();
+        resolve({ status, body: Buffer.concat(chunks), url: options.url, location: answer.headers.location ?? '' });
+      });
     });
     sent.on('timeout', () => sent.destroy(new Error('no answer in time')));
     sent.on('error', reject);
@@ -126,6 +161,21 @@ export async function request(options: HttpRequest, redirects = 5): Promise<Http
   // A token is meant for the server it was given to.
   if (next.origin !== url.origin) delete headers.Authorization;
   return request({ ...options, url: next.href, headers }, redirects - 1);
+}
+
+/** Brings a file to its end, from where an earlier run stopped, from the first address that has it. */
+export async function continueDownload(urls: string[], file: string): Promise<void> {
+  const reasons: string[] = [];
+  for (const url of urls) {
+    const have = fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0;
+    try {
+      const { status } = await request({ url, file, headers: have ? { Range: `bytes=${have}-` } : {} });
+      // 416: nothing is left to download.
+      if (status === 200 || status === 206 || (status === 416 && have)) return;
+      reasons.push(`${url}: ${status}`);
+    } catch (error) { reasons.push(messageOf(error)); }
+  }
+  throw new NetworkFailure(`Download failed: ${reasons.join('; ')}`);
 }
 
 /** A file or a document; any status but 200 is a Failure. */

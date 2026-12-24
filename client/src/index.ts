@@ -12,8 +12,9 @@ export type {
 export { configuredEntries, isLibrary, readConfig, type ConfiguredLibrary } from './config.ts';
 export type { ConflictFile, ConflictReport, ConflictResolution } from './conflicts.ts';
 export type { ConnectOptions } from './connect.ts';
-export { channelOf, deployBundledEngine, engineHome, ensureRuntime, versionOf, type Channel } from './engine.ts';
+export { channelOf, deployBundledEngine, engineHome, versionOf, type Channel } from './engine.ts';
 export { useSystemProxy } from './http.ts';
+export { useLockHelper } from './locks.ts';
 export { SKILL_NAME } from './library.ts';
 export { Terminal } from './system.ts';
 
@@ -35,8 +36,8 @@ async function collect<T>(action: (output: Collected) => Promise<number>): Promi
  * without it the command takes the first connected library that is there. Links and
  * bindings always cover every connected library.
  */
-export function callProjects<T>(engine: string, library: string, args: string[], resolution?: ConflictResolution): Promise<Answer<T>> {
-  return collect((output) => runProjects(output, engine, library, args, resolution));
+export function callProjects<T>(library: string, args: string[], resolution?: ConflictResolution): Promise<Answer<T>> {
+  return collect((output) => runProjects(output, library, args, resolution));
 }
 
 /** Connects this machine to a library; the app is installed already. */

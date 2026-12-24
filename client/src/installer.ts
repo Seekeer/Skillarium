@@ -15,8 +15,8 @@ import { Failure, canonicalPath, isFile, isFolder, messageOf, samePath, type Out
 
 export type InstallerMode = 'install' | 'sync' | 'link';
 
-export async function libraryLock(output: Output, repo: string, engine: string): Promise<Lock | null> {
-  return tryLock(await gitPath(output, repo, 'agent-skills-sync.lock'), engine);
+export async function libraryLock(output: Output, repo: string): Promise<Lock | null> {
+  return tryLock(await gitPath(output, repo, 'agent-skills-sync.lock'));
 }
 
 /** Nothing is connected any more, unlike a machine that never was. */
@@ -27,11 +27,11 @@ export async function nothingConnected(given: string): Promise<boolean> {
 type Outcome = 'done' | 'busy' | 'failed';
 
 /** Fetches and publishes one library; its failure is recorded without stopping the others. */
-async function syncLibrary(output: Output, repo: string, engine: string): Promise<Outcome> {
+async function syncLibrary(output: Output, repo: string): Promise<Outcome> {
   let lock: Lock | null = null;
   try {
     // Git may refuse the clone already here.
-    lock = await libraryLock(output, repo, engine);
+    lock = await libraryLock(output, repo);
     if (!lock) {
       output.out(`Another sync of ${repo} is running; skipped.`);
       return 'busy';
@@ -99,14 +99,14 @@ export async function runInstaller(output: Output, engine: string, mode: Install
       }
     }
     for (const target of targets) {
-      const outcome = await syncLibrary(output, target, engine);
+      const outcome = await syncLibrary(output, target);
       // The one library given to this command is being synced by another run, which also links.
       if (outcome === 'busy' && explicit) return 0;
       if (outcome === 'failed') failed = true;
     }
   }
   let connected = false;
-  const lock = await bindingsLock(engine);
+  const lock = await bindingsLock();
   try {
     const configured = await configuredLibraries();
     connected = configured.some((item) => isLibrary(item.path) && samePath(canonicalPath(item.path), repo));

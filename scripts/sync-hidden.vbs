@@ -19,7 +19,7 @@ Function Client(engine)
     If files.FileExists(node) Then
         Client = """" & node & """ """ & engine & "\client\dist\skillarium.cjs"""
     Else
-        ' The first run after an update from 0.2.x: the launcher downloads Node once.
+        ' Only after a first installation that could not bring Node.js: the launcher downloads it.
         Client = """" & shell.ExpandEnvironmentStrings("%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe") & _
             """ -NoProfile -NonInteractive -ExecutionPolicy Bypass -File """ & engine & "\scripts\skillarium.ps1"""
     End If

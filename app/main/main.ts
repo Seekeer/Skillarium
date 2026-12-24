@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  Terminal, callConnect, callProjects, channelOf, deployBundledEngine, engineHome, ensureRuntime, isLibrary, useSystemProxy, versionOf,
+  Terminal, callConnect, callProjects, channelOf, deployBundledEngine, engineHome, isLibrary, useLockHelper, useSystemProxy, versionOf,
   type Answer, type ConflictReport, type ConflictResolution, type StatusReport,
 } from '../../client/src/index.ts';
 import type { About, ConnectRequest, Selection, Status, UpdateState } from '../shared/api.ts';
@@ -20,8 +20,8 @@ const ENTRY = /^(?:[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+:)?[a-z0-9]+(-[a-z0-9]+)*$/;
 const LIBRARY_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const OBJECT_ID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
-// A development checkout runs the repository's own engine; the packaged app switches to the
-// one it deployed before the first call.
+// The folder schedules and links go through. A development checkout runs the repository's
+// own engine; the packaged app has an installed one, which may still be the older one.
 const repositoryRoot = path.dirname(app.getAppPath());
 let engine = repositoryRoot;
 let window: BrowserWindow | null = null;
@@ -112,7 +112,7 @@ function runIn<T>(library: string | null, args: string[], choices?: ConflictReso
   if (!base) return Promise.resolve({ code: 1, json: null, messages: ['Библиотека скиллов не подключена.'] });
   // Connected libraries need no argument: an explicit one would bring back a library that a
   // disconnect running at the same time removes. Only an override has to be passed on.
-  return callProjects<T>(engine, library ?? (source ? base : ''), args, choices);
+  return callProjects<T>(library ?? (source ? base : ''), args, choices);
 }
 const run = <T>(...args: string[]): Promise<Answer<T>> => runIn<T>(null, args);
 
@@ -221,20 +221,30 @@ function createWindow(): void {
   void window.loadFile(path.join(app.getAppPath(), 'dist', 'renderer', 'index.html'));
 }
 
-// The app's own engine becomes current: schedules and the skillarium command run it. A
-// failed copy still serves the app from its resources.
+const RETRY = 60 * 60 * 1000;
+
+// The app's own engine becomes current: schedules and the skillarium command run it. They
+// need Node.js of their own; until it is there and starts, an older engine stays current.
+// This window works either way: the client in it is the app's.
 async function useBundledEngine(): Promise<void> {
   const bundled = path.join(process.resourcesPath, 'engine');
-  const deployed = await deployBundledEngine(bundled).catch((error: unknown) => {
-    console.error(error);
-    return null;
-  });
-  engine = deployed ?? bundled;
-  // Schedules need Node.js of their own. Without a network their first run brings it.
-  if (deployed) ensureRuntime(new Terminal(), engineHome(), deployed).catch((error: unknown) => console.error(error));
+  const deploy = async (mayDownload: boolean): Promise<boolean> => {
+    try { return await deployBundledEngine(new Terminal(), bundled, engineHome(), mayDownload); } catch (error) {
+      console.error(error);
+      return false;
+    }
+  };
+  const bringRuntime = async (): Promise<void> => {
+    if (!await deploy(true)) setTimeout(bringRuntime, RETRY).unref();
+  };
+  if (!await deploy(false)) void bringRuntime();
+  const current = path.join(engineHome(), 'current');
+  engine = versionOf(current) === null ? bundled : current;
 }
 
 void app.whenReady().then(async () => {
+  const carried = app.isPackaged ? path.join(process.resourcesPath, 'engine') : repositoryRoot;
+  useLockHelper(path.join(carried, 'client', 'dist', 'flock'));
   // Chromium also knows proxy scripts of the system, which the client itself does not read.
   useSystemProxy(async (url) => {
     const [first = ''] = (await session.defaultSession.resolveProxy(url)).split(';');

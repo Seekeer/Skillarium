@@ -45,7 +45,7 @@ Exit codes: 3 the last binding needs a global-access choice (JSON on stdout);
 
 /** resolution: the choices for `resolve`, instead of a file with them. */
 export async function runProjects(
-  output: Output, engine: string, given: string, args: string[], resolution?: ConflictResolution,
+  output: Output, given: string, args: string[], resolution?: ConflictResolution,
 ): Promise<number> {
   const [command = '', ...rest] = args;
   const range = Object.hasOwn(COMMANDS, command) ? COMMANDS[command]! : null;
@@ -61,11 +61,11 @@ export async function runProjects(
   try {
     if (command === 'resolve' || command === 'policy') {
       // The background client uses the same lock; wait for it instead of skipping.
-      locks.push(await waitForLock(await gitPath(output, repo, 'agent-skills-sync.lock'), engine,
+      locks.push(await waitForLock(await gitPath(output, repo, 'agent-skills-sync.lock'),
         'Synchronization is still running; nothing changed. Retry later.'));
     }
     // Links and bindings span all libraries; their own lock comes after the library's.
-    if (!listing && command !== 'conflicts') locks.push(await bindingsLock(engine));
+    if (!listing && command !== 'conflicts') locks.push(await bindingsLock());
     if (command === 'policy') {
       await setUpdatePolicy(output, repo, first, second);
       return 0;

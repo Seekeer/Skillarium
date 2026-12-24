@@ -7,7 +7,7 @@ import { repoIdOf } from '../src/config.ts';
 import { parseAddress } from '../src/connect.ts';
 import { compareVersions, engineHome } from '../src/engine.ts';
 import { reasonOf } from '../src/git.ts';
-import { parseWindowsProxy } from '../src/http.ts';
+import { askDotNet, hasProxyScript, parseWindowsProxy } from '../src/http.ts';
 import { checkSkillText, checkWindowsPaths, formatOf } from '../src/library.ts';
 import { parseOptions, splitLibrary } from '../src/options.ts';
 import { readActions, unitQuote } from '../src/schedule.ts';
@@ -120,6 +120,12 @@ test('text for schedules, proxies and messages', () => {
     { NO_PROXY: 'localhost,127.0.0.1,::1,*.corp', HTTP_PROXY: 'http://p:8080', HTTPS_PROXY: 'http://p:8080' });
   assert.equal(parseWindowsProxy(settings('http=a:1;https=b:2')).HTTPS_PROXY, 'http://b:2');
   assert.deepEqual(parseWindowsProxy(settings('p:8080', 0)), {});
+  assert.equal(hasProxyScript('    AutoConfigURL    REG_SZ    http://wpad.corp/proxy.pac\r\n'), true);
+  assert.equal(hasProxyScript(settings('p:8080')), false);
   const failed = { code: 128, stdout: Buffer.alloc(0), stderr: Buffer.from('fatal: cannot read https://user:secret@host/x\n\n') };
   assert.equal(reasonOf(failed), 'fatal: cannot read https://host/x');
+});
+
+test('a proxy script is asked through .NET; a direct connection has no proxy', { skip: process.platform !== 'win32' }, async () => {
+  assert.deepEqual(await askDotNet('http://127.0.0.1:9'), {});
 });

@@ -61,9 +61,9 @@ export const NOT_APPLIED = 4;
 export const bindingsFile = (): string => path.join(stateDir(), 'bindings.json');
 
 /** Links and bindings span all libraries, so their changes wait for each other. */
-export function bindingsLock(engine: string): Promise<Lock> {
+export function bindingsLock(): Promise<Lock> {
   fs.mkdirSync(stateDir(), { recursive: true });
-  return waitForLock(path.join(stateDir(), 'bindings.lock'), engine,
+  return waitForLock(path.join(stateDir(), 'bindings.lock'),
     'Skill links are being updated by another run; nothing changed. Retry later.');
 }
 

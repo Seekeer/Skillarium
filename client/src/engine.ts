@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import { readTar, readZip, unpack, type ArchiveFile } from './archive.ts';
 import { configuredEntries, readConfig } from './config.ts';
 import { gitAnswer } from './git.ts';
-import { download } from './http.ts';
+import { continueDownload, download, request } from './http.ts';
 import { SUPPORTED_FORMAT, formatOf } from './library.ts';
 import { tryLock, type Lock } from './locks.ts';
 import { repairUpdates } from './schedule.ts';
@@ -112,17 +112,27 @@ function prune(home: string): void {
     // A running program keeps its folder; the next update tries again.
     try { fs.rmSync(folder, { recursive: true, force: true }); } catch { /* in use */ }
   };
-  for (const name of fs.readdirSync(versions)) if (!name.startsWith('.') && !kept.has(name)) remove(path.join(versions, name));
+  for (const name of fs.readdirSync(versions)) {
+    const folder = path.join(versions, name);
+    // .incoming-*: an installation that was killed; one that is running is minutes old at most.
+    if (name.startsWith('.') ? isOlder(folder, HOUR) : !kept.has(name)) remove(folder);
+  }
   writeHistory(home, history(home).filter((item) => kept.has(item)));
+  // The caller holds the update lock, so nothing in runtime/ is being written.
   const runtimes = path.join(home, 'runtime');
-  if (!isFolder(runtimes)) return;
-  const needed = new Set([...kept].map((version) => readRuntime(path.join(versions, version))?.name));
-  for (const name of fs.readdirSync(runtimes)) if (!name.startsWith('.') && !needed.has(name)) remove(path.join(runtimes, name));
+  const needed = [...kept].map((version) => readRuntime(path.join(versions, version))?.folder);
+  for (const name of isFolder(runtimes) ? fs.readdirSync(runtimes) : []) if (!needed.includes(name)) remove(path.join(runtimes, name));
 }
 
-function updateLock(home: string, engine: string): Lock {
+const HOUR = 60 * 60 * 1000;
+function isOlder(item: string, age: number): boolean {
+  const stat = fs.statSync(item, { throwIfNoEntry: false });
+  return stat !== undefined && Date.now() - stat.mtimeMs > age;
+}
+
+function updateLock(home: string): Lock {
   fs.mkdirSync(path.join(home, 'versions'), { recursive: true });
-  const lock = tryLock(path.join(home, '.lock'), engine);
+  const lock = tryLock(path.join(home, '.lock'));
   if (!lock) throw new Failure('Another Skillarium update is running.');
   return lock;
 }
@@ -130,67 +140,97 @@ function updateLock(home: string, engine: string): Lock {
 // --- The Node of schedules and the command -------------------------------------------------
 
 interface Runtime {
+  /** Like v24.24.0, as the program itself prints it. */
+  version: string;
   /** Folder in runtime/. */
-  name: string;
-  archive: string;
-  sha256: string;
+  folder: string;
+  /** Archive on nodejs.org and its checksum; null when there is none for this system. */
+  archive: { name: string; sha256: string } | null;
 }
 
-/** The Node an engine is pinned to (client/runtime.txt); null for the engines of 0.2.x. */
+/** The Node.js an engine is pinned to (client/runtime.txt); null for the engines of 0.2.x. */
 export function readRuntime(engine: string): Runtime | null {
   const file = path.join(engine, 'client', 'runtime.txt');
   if (!isFile(file)) return null;
   const values = new Map(readText(file).split(/\r?\n/).filter(Boolean).map((line) => line.split(' ') as [string, string]));
-  const version = values.get('node');
-  const suffix = windows ? 'win-x64.zip' : 'linux-x64.tar.gz';
+  const suffix = windows ? 'win-x64.zip' : `linux-${process.arch}.tar.gz`;
+  const version = `v${values.get('node')}`;
   const sha256 = values.get(suffix);
-  if (!version || !sha256) throw new Failure(`Invalid runtime of the engine: ${file}`);
-  return { name: `node-v${version}`, archive: `node-v${version}-${suffix}`, sha256 };
+  return { version, folder: `node-${version}`, archive: sha256 ? { name: `node-${version}-${suffix}`, sha256 } : null };
 }
 
-export const runtimeProgram = (home: string, runtime: Runtime): string => (
-  path.join(home, 'runtime', runtime.name, windows ? 'node.exe' : 'node'));
+/** Whether an engine can run here: its Node.js is in place, which it is only after it has started once. */
+export function hasRuntime(home: string, engine: string): boolean {
+  const runtime = process.env.SKILLARIUM_NODE ? null : readRuntime(engine);
+  return !runtime || isFile(path.join(home, 'runtime', runtime.folder, windows ? 'node.exe' : 'node'));
+}
 
 /**
- * Downloads the Node an engine needs unless it is there. It comes from the release the
- * engine came from; nodejs.org has the same file for builds that were never released.
+ * Brings the Node.js of an engine in versions/; the engine becomes current only after that.
+ * False: there is none for this system, as the message says. The caller holds the update lock.
+ * The files in runtime/ are the same for the last version of 0.2.x, which updates to this one:
+ *   <archive>.part   a download, continued by the next run; whole, it stays until Node.js starts
+ *   .incoming        being unpacked; left by a run that was killed and replaced by the next one
+ *   node-v<version>  the program started here
  */
-export async function ensureRuntime(output: Output, home: string, engine: string): Promise<void> {
-  const runtime = process.env.SKILLARIUM_NODE ? null : readRuntime(engine);
-  if (!runtime || isFile(runtimeProgram(home, runtime))) return;
-  output.out(`Downloading ${runtime.archive} (once per Node.js version)...`);
-  const nodeVersion = runtime.name.slice('node-'.length);
-  let archive: Buffer;
-  try {
-    archive = await download(`${releasesUrl()}/download/v${versionOf(engine)}/${runtime.archive}`);
-  } catch {
-    archive = await download(`https://nodejs.org/dist/${nodeVersion}/${runtime.archive}`);
+export async function ensureRuntime(output: Output, home: string, engine: string): Promise<boolean> {
+  if (hasRuntime(home, engine)) return true;
+  const runtime = readRuntime(engine)!;
+  const name = `Skillarium ${versionOf(engine)}`;
+  if (!runtime.archive) {
+    output.err(`WARNING: ${name} has no Node.js for this system (${process.platform} ${process.arch}). Skipped.`);
+    return false;
   }
-  if (crypto.createHash('sha256').update(archive).digest('hex') !== runtime.sha256) {
-    throw new Failure(`Checksum mismatch for ${runtime.archive}; nothing changed.`);
-  }
-  const root = runtime.archive.replace(/\.(zip|tar\.gz)$/, '');
-  const target = path.join(home, 'runtime', runtime.name);
-  const incoming = path.join(home, 'runtime', `.incoming-${randomId(8)}`);
-  fs.mkdirSync(incoming, { recursive: true });
-  try {
-    if (windows) {
-      const files = readZip(archive, (name) => name === `${root}/node.exe` || name === `${root}/LICENSE`);
-      unpack([...files].map((file) => ({ ...file, name: path.posix.basename(file.name) })), incoming);
-    } else {
-      // Unpacked in memory the archive takes half a gigabyte; servers may not have it.
-      const file = path.join(incoming, runtime.archive);
-      fs.writeFileSync(file, archive);
-      const result = await run('tar', ['-xzf', file, '-C', incoming, '--strip-components=1', `${root}/bin/node`, `${root}/LICENSE`]);
-      if (result.code !== 0) throw new Failure(`Cannot unpack ${runtime.archive}: ${result.stderr.toString('utf8').trim()}`);
-      fs.renameSync(path.join(incoming, 'bin', 'node'), path.join(incoming, 'node'));
-      fs.rmdirSync(path.join(incoming, 'bin'));
-      fs.unlinkSync(file);
+  const folder = path.join(home, 'runtime');
+  const part = path.join(folder, `${runtime.archive.name}.part`);
+  const incoming = path.join(folder, '.incoming');
+  fs.mkdirSync(folder, { recursive: true });
+  // Downloads of a Node.js that no engine asks for any more.
+  for (const item of fs.readdirSync(folder)) if (item.endsWith('.part') && item !== path.basename(part)) fs.rmSync(path.join(folder, item));
+  const refuse = (reason: string): never => {
+    throw new Failure(`${name} needs Node.js ${runtime.version}, which ${reason}. Nothing changed; the next self-update tries again.`);
+  };
+  const isWhole = (): boolean => isFile(part)
+    && crypto.createHash('sha256').update(fs.readFileSync(part)).digest('hex') === runtime.archive!.sha256;
+  if (!isWhole()) {
+    output.out(`Downloading ${runtime.archive.name} (once per Node.js version)...`);
+    // The release the engine comes from has the same file as nodejs.org.
+    const site = process.env.SKILLARIUM_NODE_DIST || 'https://nodejs.org/dist';
+    const sources = [`${releasesUrl()}/download/v${versionOf(engine)}`, `${site}/${runtime.version}`];
+    try { await continueDownload(sources.map((source) => `${source}/${runtime.archive!.name}`), part); } catch (error) {
+      refuse(`cannot be downloaded (${messageOf(error)})`);
     }
-    if (!isFile(path.join(incoming, path.basename(runtimeProgram(home, runtime))))) throw new Failure(`Broken archive: ${runtime.archive}`);
-    // A run started at the same time may have finished first.
-    try { fs.renameSync(incoming, target); } catch (error) { if (!isFile(runtimeProgram(home, runtime))) throw error; }
+    if (!isWhole()) {
+      fs.rmSync(part);
+      refuse('came with a wrong checksum');
+    }
+  }
+  fs.rmSync(incoming, { recursive: true, force: true });
+  fs.mkdirSync(incoming);
+  try {
+    const program = await unpackRuntime(part, runtime.archive.name.replace(/\.(zip|tar\.gz)$/, ''), incoming);
+    const started = await run(program, ['--version']).catch((error: unknown) => messageOf(error));
+    const answer = typeof started === 'string' ? started : started.stdout.toString('utf8').trim() || `exit code ${started.code}`;
+    if (answer !== runtime.version) refuse(`does not start on this computer (${answer})`);
+    rename(incoming, path.join(folder, runtime.folder));
   } finally { fs.rmSync(incoming, { recursive: true, force: true }); }
+  fs.rmSync(part);
+  return true;
+}
+
+/** Leaves the program and its license in the folder; the rest of the archive is npm and headers. */
+async function unpackRuntime(archive: string, root: string, folder: string): Promise<string> {
+  if (windows) {
+    const files = readZip(fs.readFileSync(archive), (name) => name === `${root}/node.exe` || name === `${root}/LICENSE`);
+    unpack([...files].map((file) => ({ ...file, name: path.posix.basename(file.name) })), folder);
+    return path.join(folder, 'node.exe');
+  }
+  // Unpacked in memory the archive takes half a gigabyte; servers may not have it.
+  const result = await run('tar', ['-xzf', archive, '-C', folder, '--strip-components=1', `${root}/bin/node`, `${root}/LICENSE`]);
+  if (result.code !== 0) throw new Failure(`Cannot unpack ${archive}: ${result.stderr.toString('utf8').trim()}`);
+  fs.renameSync(path.join(folder, 'bin', 'node'), path.join(folder, 'node'));
+  fs.rmdirSync(path.join(folder, 'bin'));
+  return path.join(folder, 'node');
 }
 
 // --- Releases -------------------------------------------------------------------------------
@@ -214,22 +254,31 @@ const isReleaseFile = (value: unknown): value is ReleaseFile => isObject(value) 
   && typeof value.sha512 === 'string' && /^[0-9a-f]{128}$/.test(value.sha512) && Number.isInteger(value.size);
 
 async function readFeed(channel: Channel, version: string): Promise<Feed> {
-  let url = `${releasesUrl()}/latest/download/latest.json`;
+  let folder = `${releasesUrl()}/latest/download`;
   if (version) {
     if (!VERSION.test(version)) throw new Failure(`Invalid version: ${version}`);
-    url = `${releasesUrl()}/download/v${version}/latest.json`;
+    folder = `${releasesUrl()}/download/v${version}`;
   } else if (channel === 'beta') {
     const items: unknown = JSON.parse((await download(`${apiUrl()}/releases?per_page=20`, { Accept: 'application/vnd.github+json' })).toString('utf8'));
     const release = Array.isArray(items) ? items.filter(isObject).find((item) => !item.draft) : undefined;
     if (!release) throw new Failure('No Skillarium releases published.');
-    url = `${releasesUrl()}/download/${String(release.tag_name)}/latest.json`;
+    folder = `${releasesUrl()}/download/${String(release.tag_name)}`;
   }
-  const document = (await download(url)).toString('utf8');
+  // feed.json describes its own release. latest.json is alone in the releases before 0.2.4;
+  // now it goes on naming the last 0.2.x, for the clients that cannot bring Node.js.
+  let url = `${folder}/feed.json`;
+  let response = await request({ url });
+  if (response.status === 404) {
+    url = `${folder}/latest.json`;
+    response = await request({ url });
+  }
+  if (response.status !== 200) throw new Failure(`Cannot read ${url}: ${response.status}`);
+  const document = response.body.toString('utf8');
   let feed: unknown;
   try { feed = JSON.parse(document); } catch { feed = null; }
   const engine = isObject(feed) && isObject(feed.engine) ? feed.engine[windows ? 'windows' : 'linux'] : undefined;
   const format = isObject(feed) && isObject(feed.format) ? feed.format : {};
-  if (!isObject(feed) || typeof feed.version !== 'string' || !VERSION.test(feed.version) || !isReleaseFile(engine)
+  if (!isObject(feed) || typeof feed.version !== 'string' || !VERSION.test(feed.version) || (version && feed.version !== version) || !isReleaseFile(engine)
     || !Number.isInteger(format.max) || !Number.isInteger(format.min ?? 1)) throw new Failure(`Invalid release feed: ${url}`);
   return { version: feed.version, min: Number(format.min ?? 1), max: Number(format.max), archive: engine, document };
 }
@@ -280,8 +329,8 @@ async function isCompatible(output: Output, feed: Feed): Promise<boolean> {
   return ok;
 }
 
-/** Unpacks a release into versions/ and brings its Node, unless they are there already. */
-async function fetchVersion(output: Output, home: string, feed: Feed): Promise<void> {
+/** Unpacks a release into versions/ and brings its Node.js, unless they are there. False: it cannot run here. */
+async function fetchVersion(output: Output, home: string, feed: Feed): Promise<boolean> {
   const target = path.join(home, 'versions', feed.version);
   if (versionOf(target) === null) {
     const archive = await downloadRelease(feed.archive);
@@ -295,7 +344,7 @@ async function fetchVersion(output: Output, home: string, feed: Feed): Promise<v
       fs.writeFileSync(path.join(folder, 'release.json'), feed.document);
     });
   }
-  await ensureRuntime(output, home, target);
+  return ensureRuntime(output, home, target);
 }
 
 /** Fills a new folder and moves it into place, so a version is either complete or absent. */
@@ -341,14 +390,14 @@ export interface InstallOptions {
   channel?: string;
 }
 
-export async function install(output: Output, engine: string, options: InstallOptions = {}): Promise<void> {
+export async function install(output: Output, options: InstallOptions = {}): Promise<void> {
   const home = engineHome();
   const channel = parseChannel(options.channel || channelOf(home));
-  const lock = updateLock(home, engine);
+  const lock = updateLock(home);
   try {
     const feed = await readFeed(channel, options.version ?? '');
     if (!await isCompatible(output, feed)) throw new Failure(`Skillarium ${feed.version} cannot read this library; nothing installed.`);
-    await fetchVersion(output, home, feed);
+    if (!await fetchVersion(output, home, feed)) throw new Failure(`Skillarium ${feed.version} cannot run here; nothing installed.`);
     activate(home, feed.version);
     fs.writeFileSync(path.join(home, 'channel'), `${channel}\n`);
     fs.rmSync(path.join(home, 'skip'), { force: true });
@@ -358,10 +407,10 @@ export async function install(output: Output, engine: string, options: InstallOp
   } finally { lock.release(); }
 }
 
-export async function selfUpdate(output: Output, engine: string, options: InstallOptions = {}): Promise<void> {
+export async function selfUpdate(output: Output, options: InstallOptions = {}): Promise<void> {
   const home = engineHome();
   const channel = parseChannel(options.channel || channelOf(home));
-  const lock = updateLock(home, engine);
+  const lock = updateLock(home);
   try {
     fs.writeFileSync(path.join(home, 'channel'), `${channel}\n`);
     const current = versionOf(path.join(home, 'current'));
@@ -369,8 +418,7 @@ export async function selfUpdate(output: Output, engine: string, options: Instal
     if (current && compareVersions(feed.version, current) <= 0) output.out(`Up to date: Skillarium ${current} (${channel})`);
     else if (feed.version === readState(home, 'skip')) {
       output.err(`Skillarium ${feed.version} was rolled back; skipped until a newer release.`);
-    } else if (await isCompatible(output, feed)) {
-      await fetchVersion(output, home, feed);
+    } else if (await isCompatible(output, feed) && await fetchVersion(output, home, feed)) {
       activate(home, feed.version);
       prune(home);
       output.out(`UPDATED: Skillarium ${current ?? 'none'} -> ${feed.version}`);
@@ -385,9 +433,9 @@ async function followEngine(output: Output, home: string): Promise<void> {
   }
 }
 
-export async function rollback(output: Output, engine: string): Promise<void> {
+export async function rollback(output: Output): Promise<void> {
   const home = engineHome();
-  const lock = updateLock(home, engine);
+  const lock = updateLock(home);
   try {
     const current = versionOf(path.join(home, 'current'));
     if (!current) throw new Failure('Skillarium is not installed.');
@@ -396,6 +444,9 @@ export async function rollback(output: Output, engine: string): Promise<void> {
     const previous = history(home).reverse()
       .find((item) => item !== current && item !== skipped && versionOf(path.join(home, 'versions', item)) !== null);
     if (!previous) throw new Failure('No previous version to roll back to.');
+    if (!await ensureRuntime(output, home, path.join(home, 'versions', previous))) {
+      throw new Failure(`Skillarium ${previous} cannot run here; nothing changed.`);
+    }
     fs.writeFileSync(path.join(home, 'skip'), `${current}\n`);
     activate(home, previous);
     output.out(`ROLLED BACK: Skillarium ${current} -> ${previous}; ${current} is skipped until a newer release`);
@@ -428,21 +479,30 @@ export function installedEngine(): string | null {
 }
 
 /**
- * The app carries the engine of its own release: it becomes current unless current is
- * already newer (a beta self-update), so the app never downgrades it. Returns the engine
- * to use, or null when the app carries none.
+ * The app carries the engine of its own release: it is placed into versions/ and becomes
+ * current unless current is already newer (a beta self-update), so the app never downgrades
+ * it. An older engine stays current until the Node.js of the new one is there, so schedules
+ * keep working; a machine without any engine has nothing to lose and gets this one at once.
+ * Returns false when schedules still lack Node.js: call again with mayDownload.
  */
-export async function deployBundledEngine(bundled: string, home = engineHome()): Promise<string | null> {
+export async function deployBundledEngine(output: Output, bundled: string, home = engineHome(), mayDownload = false): Promise<boolean> {
   const version = versionOf(bundled);
-  if (!version || !VERSION.test(version)) return null;
-  fs.mkdirSync(path.join(home, 'versions'), { recursive: true });
-  if (versionOf(path.join(home, 'versions', version)) !== version) {
-    await placeVersion(home, version, (folder) => fs.cpSync(bundled, folder, { recursive: true }));
-  }
-  const installed = versionOf(path.join(home, 'current'));
-  if (!installed || !VERSION.test(installed) || compareVersions(version, installed) > 0) {
-    activate(home, version);
-    prune(home);
-  }
-  return path.join(home, 'current');
+  if (!version || !VERSION.test(version)) throw new Failure(`No engine in ${bundled}`);
+  const current = path.join(home, 'current');
+  const placed = path.join(home, 'versions', version);
+  const lock = updateLock(home);
+  try {
+    if (versionOf(placed) !== version) await placeVersion(home, version, (folder) => fs.cpSync(bundled, folder, { recursive: true }));
+    const installed = versionOf(current);
+    const stays = installed !== null && VERSION.test(installed) && compareVersions(version, installed) <= 0;
+    const needed = stays ? current : placed;
+    const activateNow = (): void => {
+      activate(home, version);
+      prune(home);
+    };
+    if (installed === null) activateNow();
+    const ready = hasRuntime(home, needed) || (mayDownload && await ensureRuntime(output, home, needed));
+    if (installed !== null && !stays && ready) activateNow();
+    return ready;
+  } finally { lock.release(); }
 }
