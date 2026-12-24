@@ -5,8 +5,10 @@ Serves  /releases/latest/download/<file>   (newest stable release)
         /api/releases                       (newest first, pre-releases included)
 Releases are built from the working tree with release/build_engine.py, so the
 tests run the engine as it is now; files of another engine (old_engine.files()) make
-an older release. Faults cut a download short.
+an older release. Once 0.2.4 is published, later releases carry its latest.json. Faults cut a download short. Downloads can be continued (Range), and
+/node-dist/ stands in for nodejs.org, where these versions of Node.js do not exist.
 """
+import contextlib
 import json
 from pathlib import Path
 import subprocess
@@ -19,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'release'))
 import build_engine  # noqa: E402
 import client  # noqa: E402,F401  builds the client
+import old_engine  # noqa: E402
 
 
 def worktree_files():
@@ -55,19 +58,24 @@ class FakeReleases:
         self.releases = []  # (version, prerelease), oldest first
         self.faults = {}
         self.requests = []
+        self.ranges = []  # (file, first byte asked for) of the Node.js archives
         self.files = worktree_files()
+        self.silence = threading.Event()
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), self._handler())
+        self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f'http://127.0.0.1:{self.server.server_port}'
         self.releases_url = self.base + '/releases'
         self.api_url = self.base + '/api'
 
     def stop(self):
+        self.silence.set()
         self.server.shutdown()
         self.server.server_close()
 
     def env(self):
-        return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url}
+        return {'SKILLARIUM_RELEASES': self.releases_url, 'SKILLARIUM_API': self.api_url,
+                'SKILLARIUM_NODE_DIST': self.base + '/node-dist'}
 
     def publish(self, version, prerelease=False, corrupt=False, app=False, corrupt_app=False, files=None):
         out = self.folder / ('v' + version)
@@ -78,13 +86,15 @@ class FakeReleases:
             for name in (f'Skillarium-Setup-{version}.exe', f'Skillarium-{version}.AppImage'):
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
-        url = self.releases_url + '/download'
-        if files is None:
-            feed = build_engine.build(version, out, url, apps=apps, files=self.files)
-        else:
-            # Engines of 0.2.x and before had no built client to compare the format with.
-            with mock.patch.object(build_engine, 'supported_format', return_value=1):
-                feed = build_engine.build(version, out, url, apps=apps, files=files)
+        files = self.files if files is None else files
+        built = any(name == 'client/runtime.txt' for name, _, _ in files)
+        bridge = self.folder / f'v{old_engine.BRIDGE}' / 'latest.json'
+        latest = build_engine.last_without_node(bridge, self.releases_url + '/download') if built and bridge.is_file() else None
+        # Engines of 0.2.x and before had no built client to compare the format with.
+        with contextlib.nullcontext() if built else mock.patch.object(build_engine, 'supported_format', return_value=1):
+            feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files, latest=latest)
+        if version == old_engine.VERSION:
+            (out / 'feed.json').unlink()  # it came with 0.2.4
         if corrupt_app:
             for path in apps:
                 path.write_bytes(b'tampered installer')
@@ -137,6 +147,25 @@ class FakeReleases:
                     releases.faults['truncate'] -= 1
                     # The connection drops halfway through the archive.
                     return self.send(200, data[:len(data) // 2], declared=len(data))
-                self.send(200, data)
+                if not name.startswith('node-v'):
+                    return self.send(200, data)
+                # Continued like on GitHub and nodejs.org.
+                asked = self.headers.get('Range')
+                first = int(asked.removeprefix('bytes=').rstrip('-')) if asked else 0
+                releases.ranges.append((name, first))
+                if first >= len(data):
+                    return self.send(416)
+                self.send_response(206 if asked else 200)
+                self.send_header('Content-Length', str(len(data) - first))
+                if asked:
+                    self.send_header('Content-Range', f'bytes {first}-{len(data) - 1}/{len(data)}')
+                self.end_headers()
+                stop = releases.faults.get('stop', len(data))  # the server falls silent after so many bytes
+                try:
+                    self.wfile.write(data[first:min(first + stop, len(data))])
+                    if first + stop < len(data):
+                        releases.silence.wait(120)
+                except OSError:
+                    pass  # the client gave up
 
         return Handler

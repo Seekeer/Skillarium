@@ -7,8 +7,12 @@ sources (npm run build in client/). Output (in --out):
   skillarium-engine-<version>.zip     (Windows)
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
-  latest.json                         (feed read by `skillarium self-update`)
-App installers built before (--app) are listed in latest.json as well. --node adds the
+  feed.json                           (this release; read by `skillarium self-update`)
+  latest.json                         (the last release of 0.2.x, a copy of release/latest.json)
+The clients before 0.2.4 read only latest.json and cannot bring the Node.js this engine
+needs, so it keeps naming the release that can: they update to that one and go on from there.
+
+App installers built before (--app) are listed in feed.json as well. --node adds the
 Node.js archives the engine is pinned to (client/runtime.txt), unchanged from nodejs.org:
 machines download the runtime from the release the engine came from.
 
@@ -36,6 +40,8 @@ BUILT = {'client/dist/skillarium.cjs': 0o644, 'client/dist/flock': 0o755}
 # Oldest library format this engine still reads (and could migrate from).
 MIN_FORMAT = 1
 DEFAULT_BASE_URL = 'https://github.com/Seekeer/Skillarium/releases/download'
+# latest.json as it was published with the last release whose engine needs no Node.js.
+LAST_WITHOUT_NODE = ROOT / 'release' / 'latest.json'
 BOOTSTRAP = ('scripts/skillarium.sh', 'scripts/skillarium.ps1')
 VERSION = re.compile(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?')
 # Fixed timestamp so the same commit always gives the same archives.
@@ -127,11 +133,28 @@ def app_platform(path):
     raise SystemExit(f'Unknown app installer: {path.name}')
 
 
-def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
+def last_without_node(path, base_url=DEFAULT_BASE_URL):
+    """The bytes of that latest.json; a wrong one would strand every client before 0.2.4."""
+    if not path.is_file():
+        raise SystemExit(f'{path} is missing. Release v0.2.4 first and commit the latest.json published with it: '
+                         f'curl -fsSLo release/latest.json {base_url}/v0.2.4/latest.json')
+    data = path.read_bytes()
+    feed = json.loads(data)
+    version = feed['version']
+    if not re.fullmatch(r'0\.2\.([4-9]|[1-9]\d+)', version):
+        raise SystemExit(f'{path} names {version}: it must be 0.2.4 or a later 0.2.x')
+    for platform in ('linux', 'windows'):
+        if not feed['engine'][platform]['url'].startswith(f'{base_url.rstrip("/")}/v{version}/'):
+            raise SystemExit(f'{path}: the {platform} engine is not in the release v{version}')
+    return data
+
+
+def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=None):
     """Write the release files of one version into out; returns the feed.
 
     files (path, mode, bytes) default to the engine at HEAD; apps are app
     installers already in out (Skillarium-Setup-<v>.exe, Skillarium-<v>.AppImage).
+    latest: the bytes of latest.json; without them it describes this version too.
     """
     files = sorted((engine_files() if files is None else list(files)) +
                    [('VERSION', 0o644, (version + '\n').encode())])
@@ -156,7 +179,9 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     for app in apps:
         app = out / Path(app).name
         feed['app'][app_platform(app)] = entry(app, url)
-    (out / 'latest.json').write_text(json.dumps(feed, indent=2) + '\n', encoding='utf-8')
+    data = (json.dumps(feed, indent=2) + '\n').encode()
+    (out / 'feed.json').write_bytes(data)
+    (out / 'latest.json').write_bytes(latest or data)
     return feed
 
 
@@ -191,7 +216,8 @@ def main():
     parser.add_argument('--base-url', default=DEFAULT_BASE_URL,
                         help='Download prefix; the tag folder v<version> is appended')
     parser.add_argument('--app', action='append', default=[], type=Path,
-                        help='App installer in --out to list in latest.json (repeatable)')
+                        help='App installer in --out to list in feed.json (repeatable)')
+    parser.add_argument('--latest', type=Path, default=LAST_WITHOUT_NODE, help='latest.json to publish (default: release/latest.json)')
     parser.add_argument('--node', action='store_true', help='Also download the pinned Node.js archives into --out')
     args = parser.parse_args()
     if not VERSION.fullmatch(args.version):
@@ -205,7 +231,7 @@ def main():
         return 0
     if not args.out:
         parser.error('--out or --stage is required')
-    feed = build(args.version, args.out, args.base_url, args.app)
+    feed = build(args.version, args.out, args.base_url, args.app, latest=last_without_node(args.latest, args.base_url))
     print(f'Skillarium {args.version}: library formats {feed["format"]["min"]}-{feed["format"]["max"]}')
     for item in list(feed['engine'].values()) + list(feed['app'].values()):
         print(f'  {item["file"]}  {item["size"]} bytes')

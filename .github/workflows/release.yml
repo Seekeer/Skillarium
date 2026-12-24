@@ -4,8 +4,9 @@ name: Release
 # suite: the app installers (NSIS for Windows, AppImage for Linux) with their
 # electron-updater files, the engine archives, the bootstrap scripts
 # skillarium.sh / skillarium.ps1, the Node.js archives the engine is pinned to
-# and the feed latest.json read by `skillarium self-update`. A version with a suffix (1.2.0-beta.1) is a
-# pre-release: the beta channel.
+# and the feed read by `skillarium self-update`: feed.json for this release, latest.json for
+# the clients before 0.2.4 (release/build_engine.py). A version with a suffix (1.2.0-beta.1)
+# is a pre-release: the beta channel.
 on:
   push:
     tags: ['v*']
@@ -41,6 +42,10 @@ jobs:
           python3 -c 'import json, os; v = json.load(open("app/package.json"))["version"]; assert os.environ["RELEASE_TAG"] == "v" + v, "Tag must match app/package.json version"'
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: latest.json is still the one published with the last 0.2.x
+        run: |
+          version=$(python3 -c 'import json; print(json.load(open("release/latest.json"))["version"])')
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/v$version/latest.json" | cmp - release/latest.json
 
   tests:
     needs: resolve
@@ -111,7 +116,7 @@ jobs:
           path: dist
           pattern: app-*
           merge-multiple: true
-      - name: Engine archives, bootstrap scripts, latest.json and the pinned Node.js
+      - name: Engine archives, bootstrap scripts, the feed and the pinned Node.js
         run: |
           version="${RELEASE_TAG#v}"
           npm ci --prefix client
@@ -129,6 +134,7 @@ jobs:
             dist/skillarium-engine-*.tar.gz
             dist/skillarium-engine-*.zip
             dist/*.sha512
+            dist/feed.json
             dist/latest.json
             dist/node-v*
             dist/skillarium.sh

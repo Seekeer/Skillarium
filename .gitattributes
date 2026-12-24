@@ -1,5 +1,6 @@
 *.sh text eol=lf
 *.ps1 text eol=crlf
+release/latest.json -text
 customizations/** -text -filter -ident -working-tree-encoding
 skills/** -text -filter -ident -working-tree-encoding
 upstream/** -text -filter -ident -working-tree-encoding
