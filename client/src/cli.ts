@@ -110,11 +110,12 @@ async function runLegacyInstaller(output: Output, engine: string, args: string[]
     await uninstallSync(output);
     return 0;
   }
-  if (!['install', 'sync', 'link'].includes(mode)) throw new Failure(`Unknown mode: ${rest[0] ?? mode}`, 2);
+  if (!['install', 'sync', 'link'].includes(mode)) throw new Failure(`Unknown mode: ${mode}`, 2);
   return runInstaller(output, engine, mode as InstallerMode, library);
 }
 
-async function runClient(output: Output, engine: string, args: string[]): Promise<number> {
+/** engine: found, or installed, only once the arguments make sense. */
+async function runClient(output: Output, engine: () => Promise<string>, args: string[]): Promise<number> {
   const { values, positional } = parseOptions(args, ['library', 'path', 'name', 'tokenfile', 'machine'],
     ['noapp', 'noschedule', 'notimers', 'nolaunch', 'fromapp', 'help', 'h']);
   if (values.has('help') || values.has('h')) {
@@ -126,7 +127,7 @@ async function runClient(output: Output, engine: string, args: string[]): Promis
     output.err(CLIENT_USAGE);
     return 2;
   }
-  await connect(output, engine, {
+  await connect(output, await engine(), {
     library,
     path: values.get('path'),
     name: values.get('name'),
@@ -176,7 +177,7 @@ export async function runCommand(output: Output, engine: string, args: string[])
       if (result.error) throw new Failure(`Cannot run bash: ${result.error.message}`);
       return result.status ?? 1;
     }
-    case 'client': return runClient(output, await requireEngine(output, engine, !rest.some((item) => /^--?h(elp)?$/i.test(item))), rest);
+    case 'client': return runClient(output, () => requireEngine(output, engine, true), rest);
     case 'sync': {
       const { library, rest: others } = splitLibrary(rest);
       noArguments(others, 'sync [--library <name>]');
@@ -197,9 +198,9 @@ export async function runCommand(output: Output, engine: string, args: string[])
     case 'resolve':
     case 'policy': return runUpdates(output, await requireEngine(output, engine, false), command, rest);
     case 'add':
-      if (rest.some((item) => /^--?h(elp)?$/i.test(item))) {
+      if (!rest.length || rest.some((item) => /^--?h(elp)?$/i.test(item))) {
         output.out(ADD_USAGE);
-        return 0;
+        return rest.length ? 0 : 2;
       }
       return add(output, await requireEngine(output, engine, true), rest);
     case 'projects': {
@@ -208,7 +209,7 @@ export async function runCommand(output: Output, engine: string, args: string[])
     }
     // The files schedules and older apps call; they work with the engine they belong to.
     case 'legacy-install': return runLegacyInstaller(output, engine, rest);
-    case 'legacy-client': return runClient(output, engine, rest);
+    case 'legacy-client': return runClient(output, async () => engine, rest);
     case 'help':
     case '--help':
     case '-h':

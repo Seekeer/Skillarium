@@ -248,7 +248,8 @@ class PowerShellEngineInstallTests(EngineInstall, unittest.TestCase):
                   f"& {block} rollback; \"after failure $LASTEXITCODE\"")
         environment = dict(os.environ, SKILLARIUM_HOME=str(self.home), APPDATA=str(self.root / 'appdata'),
                            **self.releases.env())
-        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+        # Restricted is the policy of a fresh Windows: no file and no script module may run.
+        result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Restricted',
                                  '-Command', script], env=environment, capture_output=True, text=True,
                                 encoding='utf-8', errors='replace')
         self.assertIn('after install 0', result.stdout, result.stdout + result.stderr)
