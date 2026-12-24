@@ -94,7 +94,10 @@ repo_id_of_url() {
 
 library_repo_id() {
     local url
-    url=$(git -C "$1" config --get remote.origin.url 2>/dev/null) || return 0
+    # Git ignores the configuration of a folder that belongs to another owner; reading the
+    # file itself still tells which library it is.
+    url=$(git -C "$1" config --get remote.origin.url 2>/dev/null) ||
+        url=$(git config --file "$1/.git/config" --get remote.origin.url 2>/dev/null) || return 0
     [[ -n "$url" ]] || return 0
     repo_id_of_url "$url"
 }

@@ -285,16 +285,7 @@ function Get-ExcludeLocation {
 
 function Add-Exclude {
     param([string]$File, [string]$Line)
-    if (-not $File) { return }
-    $text = ''
-    if ([IO.File]::Exists($File)) {
-        $text = [IO.File]::ReadAllText($File)
-        if (@($text -split "`n" | ForEach-Object { $_.TrimEnd("`r") }) -ccontains $Line) { return }
-    }
-    $prefix = ''
-    if ($text -and -not $text.EndsWith("`n")) { $prefix = "`n" }
-    [IO.Directory]::CreateDirectory((Split-Path -Parent $File)) | Out-Null
-    [IO.File]::AppendAllText($File, "$prefix$Line`n", $utf8)
+    if (-not $File -or -not (Add-ExcludeLine -File $File -Line $Line)) { return }
     $owned = @()
     if ($script:state.excludes.ContainsKey($File)) { $owned = @($script:state.excludes[$File]) }
     if ($owned -cnotcontains $Line) { $script:state.excludes[$File] = @($owned + $Line) }
@@ -809,7 +800,11 @@ function Get-LibraryStatus {
 
 function Get-SyncStatusPath {
     param([string]$Path)
-    $directory = Invoke-QuietGit -Directory $Path -GitArgs @('rev-parse', '--absolute-git-dir')
+    # Not through Git where possible: the failure to record may be its refusal to read the clone.
+    $directory = [IO.Path]::Combine($Path, '.git')
+    if (-not [IO.Directory]::Exists($directory)) {
+        $directory = Invoke-QuietGit -Directory $Path -GitArgs @('rev-parse', '--absolute-git-dir')
+    }
     if (-not $directory) { return $null }
     return (Join-Path ([string]$directory) 'agent-skills-sync-status.json')
 }

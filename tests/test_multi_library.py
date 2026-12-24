@@ -223,6 +223,92 @@ class MultiLibraryTests(unittest.TestCase):
         self.assertFalse(libraries['team']['sync']['ok'])
         self.assertTrue(libraries['team']['sync']['error'])
 
+    def push_edit(self, owner, name, text):
+        seed = self.root / 'seed' / owner
+        self.write_skill(seed, name, text)
+        self.git(seed, 'commit', '-am', 'Edit')
+        self.git(seed, 'push', 'origin', 'main')
+
+    def refuse_git(self, *trusted):
+        """Git answers "dubious ownership" for every repository but the trusted ones, as it
+        does to an unelevated run when an elevated one created the clone."""
+        trusted = [*trusted, *(self.root / 'remotes' / owner / 'skills.git' for owner in ('personal', 'team'))]
+        config = self.root / 'gitconfig'
+        config.write_text('[safe]\n' + ''.join(f'\tdirectory = {path.as_posix()}\n' for path in trusted), encoding='utf-8')
+        self.env.update(GIT_CONFIG_GLOBAL=str(config), GIT_TEST_ASSUME_DIFFERENT_OWNER='1')
+
+    def test_a_clone_git_refuses_is_reported_and_does_not_stop_the_others(self):
+        project = self.make_project('app')
+        self.link()
+        self.projects('register', project)
+        self.projects('bind', project, 'own-skill', 'personal')
+        bound = project / '.claude' / 'skills' / 'own-skill'
+        self.assertTrue(is_link(bound))
+        self.push_edit('team', 'team-skill', 'team news')
+        self.refuse_git(self.team, project)
+        self.assertIn('dubious ownership', self.sync(expected=1))
+        self.assertIn('team news', (self.team / 'skills/team-skill/SKILL.md').read_text(encoding='utf-8'))
+        libraries = {item['name']: item for item in self.status()['libraries']}
+        self.assertTrue(libraries['team']['sync']['ok'])
+        self.assertFalse(libraries['personal']['sync']['ok'])
+        self.assertIn('dubious ownership', libraries['personal']['sync']['error'])
+        self.assertIn('SYNC FAILED', self.projects('libraries'))
+        # The skills of the refused clone stay linked, globally and in the projects.
+        self.assert_global_from('shared-skill', self.personal)
+        self.assertTrue(is_link(bound))
+        # Once Git accepts the clone again, the next run clears the failure.
+        self.refuse_git(self.team, self.personal, project)
+        self.sync()
+        self.assertTrue(all(item['sync']['ok'] for item in self.status()['libraries']))
+
+    def test_a_library_another_run_holds_is_skipped_without_an_error(self):
+        self.push_edit('team', 'team-skill', 'team news')
+        with (self.personal / '.git' / 'agent-skills-sync.lock').open('a+b') as lock:
+            if WINDOWS:
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn('skipped', self.sync())
+        self.assertIn('team news', (self.team / 'skills/team-skill/SKILL.md').read_text(encoding='utf-8'))
+        self.assertIsNone(self.status()['libraries'][0]['sync'])
+
+    def test_files_python_generates_next_to_a_script_are_not_published(self):
+        self.sync()
+        exclude = self.personal / '.git' / 'info' / 'exclude'
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text('my-notes', newline='\n')
+        scripts = self.personal / 'skills' / 'own-skill' / 'scripts'
+        (scripts / '__pycache__').mkdir(parents=True)
+        (scripts / '__pycache__' / 'tool.cpython-312.pyc').write_bytes(b'generated')
+        (scripts / 'old.pyc').write_bytes(b'generated')
+        self.sync()
+        self.assertEqual(self.git(self.personal, 'rev-list', '--count', 'origin/main..HEAD'), '0')
+        (scripts / 'tool.py').write_text('print(1)\n', newline='\n')
+        # Nothing hosts this library, so its commit stays local.
+        self.sync(expected=1)
+        self.assertEqual(self.git(self.personal, 'diff', '--name-only', 'origin/main', 'HEAD'), 'skills/own-skill/scripts/tool.py')
+        self.assertTrue((scripts / 'old.pyc').is_file())
+        # The user's own line stays, and the rules are not repeated by every run.
+        self.assertEqual(sorted(exclude.read_text().splitlines()), ['*.pyc', '__pycache__/', 'my-notes'])
+
+    def test_generated_files_do_not_keep_a_skill_the_library_dropped(self):
+        self.sync()
+        cache = self.team / 'skills' / 'team-skill' / 'scripts' / '__pycache__'
+        cache.mkdir(parents=True)
+        (cache / 'tool.cpython-312.pyc').write_bytes(b'generated')
+        seed = self.root / 'seed' / 'team'
+        registry = json.loads((seed / 'sources.json').read_text())
+        del registry['skills']['team-skill']
+        (seed / 'sources.json').write_text(json.dumps(registry, indent=2) + '\n', newline='\n')
+        self.git(seed, 'rm', '-rq', 'skills/team-skill')
+        self.git(seed, 'commit', '-am', 'Drop')
+        self.git(seed, 'push', 'origin', 'main')
+        self.sync()
+        self.assert_no_global('team-skill')
+        self.assert_global_from('own-skill', self.personal)
+
     def test_disconnect_keeps_unpublished_work_and_the_clone(self):
         self.link()
         self.write_skill(self.team, 'team-skill', 'local edit')

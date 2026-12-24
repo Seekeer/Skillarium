@@ -255,10 +255,8 @@ exclude_location() {
 add_exclude() {
     local file=$1 line=$2
     [[ -n "$file" ]] || return 0
-    if [[ -f "$file" ]] && grep -qxF -- "$line" "$file"; then return 0; fi
-    mkdir -p -- "${file%/*}" || return 1
-    if [[ -s "$file" && -n $(tail -c 1 -- "$file") ]]; then printf '\n' >>"$file" || return 1; fi
-    printf '%s\n' "$line" >>"$file" || return 1
+    if has_exclude_line "$file" "$line"; then return 0; fi
+    add_exclude_line "$file" "$line" || return 1
     mutate --arg f "$file" --arg l "$line" '.excludes[$f] = ((.excludes[$f] // []) + [$l] | unique)'
 }
 
@@ -756,8 +754,9 @@ cmd_status() {
 # --- Connected libraries: order, preferred copies, disconnection -------------------------
 
 sync_status_path() {
-    local directory
-    directory=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
+    # Not through Git where possible: the failure to record may be its refusal to read the clone.
+    local directory="$1/.git"
+    [[ -d "$directory" ]] || directory=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 1
     printf '%s\n' "$directory/agent-skills-sync-status.json"
 }
 
