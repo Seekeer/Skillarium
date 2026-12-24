@@ -10,6 +10,8 @@ const dist = path.join(root, 'dist');
 fs.mkdirSync(dist, { recursive: true });
 
 await build({
+  // Names of modules in the comments of the bundle do not depend on the current folder.
+  absWorkingDir: root,
   entryPoints: [path.join(root, 'src', 'main.ts')],
   outfile: path.join(dist, 'skillarium.cjs'),
   bundle: true,
