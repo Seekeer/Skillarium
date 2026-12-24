@@ -382,6 +382,32 @@ function Invoke-SelfUpdate {
     Write-Output "UPDATED: Skillarium $(if ($current) { $current } else { 'none' }) -> $($feed.Version)"
 }
 
+# Python 3.9 or newer as a command with its arguments; nothing when there is none. Candidates
+# are run, not judged by their folder: WindowsApps holds the Store stubs and also the launcher
+# of the Python install manager, which must not download a Python just because it is asked.
+function Find-Python {
+    $setting = 'PYTHON_MANAGER_AUTOMATIC_INSTALL'
+    $saved = [Environment]::GetEnvironmentVariable($setting)
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        [Environment]::SetEnvironmentVariable($setting, 'false')
+        foreach ($candidate in @(@('py', '-3'), @('python'), @('python3'))) {
+            $arguments = @($candidate | Select-Object -Skip 1)
+            foreach ($found in @(Get-Command $candidate[0] -CommandType Application -All -ErrorAction SilentlyContinue)) {
+                # An alias left by a removed package cannot be started at all; that is an exception.
+                try { $text = & $found.Source @arguments --version 2>&1 | Out-String } catch { continue }
+                if ($LASTEXITCODE -eq 0 -and $text -match '(?m)^Python (\d+\.\d+)' -and [version]$Matches[1] -ge [version]'3.9') {
+                    return @($found.Source) + $arguments
+                }
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $previous
+        [Environment]::SetEnvironmentVariable($setting, $saved)
+    }
+}
+
 function Invoke-Rollback {
     Enter-UpdateLock
     $current = Get-CurrentVersion
@@ -490,18 +516,24 @@ try {
             $code = $LASTEXITCODE
         }
         'add' {
-            # py first: on a machine without Python, python3/python are Store stubs.
-            $python = $null
-            foreach ($candidate in @(@('py', '-3'), @('python'), @('python3'))) {
-                $found = Get-Command $candidate[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-                if ($found -and $found.Source -notlike '*\WindowsApps\*') { $python = @($found.Source) + @($candidate | Select-Object -Skip 1); break }
-            }
-            if (-not $python) { throw 'skillarium add needs Python 3 (python.org or winget install Python.Python.3.12).' }
+            $python = @(Find-Python)
+            if (-not $python.Count) { throw 'skillarium add needs Python 3.9 or newer (python.org or winget install Python.Python.3.12).' }
             if (-not (Get-CurrentVersion)) { Invoke-Install @() }
             if ($script:lockStream) { $script:lockStream.Dispose(); $script:lockStream = $null }
             $pythonArgs = @($python | Select-Object -Skip 1)
-            & $python[0] @pythonArgs (Join-Path $root 'current\server\manage.py') add @rest
-            $code = $LASTEXITCODE
+            # The messages are Russian. Read by a program (an agent), not a console, Python would write
+            # them in the ANSI code page and stop at the first letter it does not have.
+            $previousEncoding = [Console]::OutputEncoding
+            $pythonEncoding = $env:PYTHONIOENCODING
+            try {
+                [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
+                $env:PYTHONIOENCODING = 'utf-8'
+                & $python[0] @pythonArgs (Join-Path $root 'current\server\manage.py') add @rest
+                $code = $LASTEXITCODE
+            } finally {
+                [Console]::OutputEncoding = $previousEncoding
+                $env:PYTHONIOENCODING = $pythonEncoding
+            }
         }
         { $_ -in @('help', '--help', '-h', '-Help') } { Show-Usage }
         default { Show-Usage; $code = 2 }
