@@ -1,7 +1,7 @@
 """Skillarium 0.2.3 as it was released: the last engine written in PowerShell and Bash.
 
-fixtures/skillarium-engine-0.2.3.zip is the archive release/build_engine.py makes at
-cdd3f7b. Tests install it to update from it and roll back to it, run it next to the new
+fixtures/skillarium-engine-0.2.3.zip is the archive of the release v0.2.3 on GitHub. Tests
+install it to update from it and roll back to it, run it next to the new
 client, and put it into a library of the legacy layout (the engine inside the library).
 """
 import hashlib
