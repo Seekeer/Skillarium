@@ -1,9 +1,7 @@
 """Project bindings: user actions of the "Projects" backend and background service.
 
-Runs the native client of the current OS: Windows PowerShell with real NTFS
-junctions on Windows, Bash with symlinks on Linux. AGENT_SKILLS_PWSH selects
-another PowerShell executable on Windows. All Git repositories, user profiles
-and caches are temporary; the scheduler is never touched.
+Runs the client with real NTFS junctions on Windows and symlinks on Linux. All Git
+repositories, user profiles and caches are temporary; the scheduler is never touched.
 """
 import json
 import os
@@ -14,16 +12,10 @@ import tempfile
 import time
 import unittest
 
+import client
+from client import ROOT, WINDOWS
 from fake_hosting import FakeHosting, protect
 
-ROOT = Path(__file__).resolve().parents[1]
-WINDOWS = os.name == 'nt'
-CLIENT = 'powershell' if WINDOWS else 'bash'
-PWSH = os.environ.get('AGENT_SKILLS_PWSH') or 'powershell.exe'
-CLIENT_FILES = ['install.sh', 'install.ps1', 'projects.sh', 'projects.ps1', '.gitattributes',
-                'scripts/client.sh', 'scripts/client.ps1', 'scripts/bindings.sh', 'scripts/bindings.ps1',
-                'scripts/sync-hidden.vbs', 'scripts/locate.sh', 'scripts/locate.ps1', 'scripts/bridge.sh', 'scripts/bridge.ps1',
-                'agent-skills.json']
 AGENTS = ['.agents', '.claude']
 SHARED, OTHER = 'shared-skill', 'other-skill'
 
@@ -59,6 +51,7 @@ class ProjectBindingTests(unittest.TestCase):
                         XDG_CONFIG_HOME=str(self.home / '.config'), LOCALAPPDATA=str(self.home / 'AppData/Local'),
                         APPDATA=str(self.home / 'AppData/Roaming'),
                         GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1', AGENT_SKILLS_LOCK_TIMEOUT='30',
+                        SKILLARIUM_TASK_NAME='Skillarium-Test-' + os.urandom(4).hex(),
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.invalid',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.invalid')
         for key in ['XDG_DATA_HOME', 'GIT_DIR', 'GIT_WORK_TREE']:
@@ -68,16 +61,15 @@ class ProjectBindingTests(unittest.TestCase):
         seed = self.root / 'seed'
         seed.mkdir()
         self.git(seed, 'init', '-b', 'main')
-        for relative in CLIENT_FILES:
-            (seed / relative).parent.mkdir(parents=True, exist_ok=True)
-            source = ROOT / 'templates/library' / relative if relative == 'agent-skills.json' else ROOT / relative
-            shutil.copyfile(source, seed / relative)
+        for relative in ('agent-skills.json', '.gitattributes'):
+            shutil.copyfile(ROOT / 'templates/library' / relative, seed / relative)
         self.registry = {'version': 2, 'skills': {}}
         for name in [SHARED, OTHER]:
             self.add_library_skill(seed, name)
         self.commit(seed, 'Library')
         self.git(seed, 'remote', 'add', 'origin', str(self.remote))
         self.git(seed, 'push', '-u', 'origin', 'main')
+        self.engine = client.copy_engine(self.root / 'engine')
         self.library = self.root / 'library with spaces'
         self.git(self.root, 'clone', str(self.remote), str(self.library))
         self.background()
@@ -166,12 +158,7 @@ class ProjectBindingTests(unittest.TestCase):
         self.registry['skills'][name] = {'source': {'kind': 'local'}}
         (repo / 'sources.json').write_text(json.dumps(self.registry, indent=2) + '\n', newline='\n')
 
-    def run_client(self, script, *args, expected=0, wait=True):
-        if CLIENT == 'bash':
-            command = ['bash', str(self.library / (script + '.sh')), *args]
-        else:
-            command = [PWSH, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                       '-File', str(self.library / (script + '.ps1')), *args]
+    def run_client(self, command, expected=0, wait=True):
         if not wait:
             return subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         result = subprocess.run(command, env=self.env, capture_output=True)
@@ -181,30 +168,15 @@ class ProjectBindingTests(unittest.TestCase):
         self.last_stdout = result.stdout.decode('utf-8', 'replace')
         return output
 
-    def projects(self, *args, expected=0):
-        return self.run_client('projects', *[str(arg) for arg in args], expected=expected)
+    def projects(self, *args, expected=0, wait=True):
+        return self.run_client(client.projects(self.engine, *args, library=self.library), expected, wait)
 
-    def background(self, expected=0):
-        if CLIENT == 'bash':
-            return self.run_client('install', '--link-only', expected=expected)
-        return self.run_client('install', '-Mode', 'Link', expected=expected)
+    def background(self, expected=0, wait=True):
+        return self.run_client(client.installer(self.engine, 'link', library=self.library), expected, wait)
 
     def publish(self, expected=0):
-        """Library Git synchronization without touching any scheduler."""
-        if CLIENT == 'bash':
-            return self.run_client('install', '--sync-only', expected=expected)
-        harness = self.root / 'publish.ps1'
-        harness.write_text(
-            "$ErrorActionPreference = 'Stop'\n$repo = $args[0]\n"
-            "function Invoke-Git { param([string[]]$GitArgs, [string]$Directory = $repo)\n"
-            "  $output = & git -C $Directory @GitArgs\n"
-            "  if ($LASTEXITCODE -ne 0) { throw \"git failed (exit $LASTEXITCODE).\" }\n  return $output }\n"
-            ". (Join-Path $repo 'scripts/client.ps1')\nSync-Repository\n")
-        result = subprocess.run([PWSH, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                                 '-File', str(harness), str(self.library)], env=self.env, capture_output=True)
-        output = result.stdout.decode('utf-8', 'replace') + result.stderr.decode('utf-8', 'replace')
-        self.assertEqual(result.returncode != 0, expected != 0, output)
-        return output
+        """Synchronization with the remote; a library that is not connected leaves schedules alone."""
+        return self.run_client(client.installer(self.engine, 'sync', library=self.library), expected)
 
     def json_output(self):
         lines = [line for line in self.last_stdout.splitlines() if line.startswith('{')]
@@ -550,8 +522,8 @@ class ProjectBindingTests(unittest.TestCase):
             if not WINDOWS:
                 import fcntl
                 fcntl.flock(lock, fcntl.LOCK_EX)
-            background = self.run_client('install', *(['-Mode', 'Link'] if WINDOWS else ['--link-only']), wait=False)
-            waiting = self.run_client('projects', 'unbind', str(project), SHARED, 'global', wait=False)
+            background = self.background(wait=False)
+            waiting = self.projects('unbind', project, SHARED, 'global', wait=False)
             time.sleep(2)
             self.assertIsNone(background.poll())
             self.assertIsNone(waiting.poll())

@@ -1,12 +1,11 @@
 # Skillarium
 
-Репозиторий движка: нативные клиенты (`install.sh`, `install.ps1`,
-`scripts/`), сервер (`server/`), приложение (`app/`), шаблон библиотеки
-(`templates/library/`) и сборка выпусков (`release/`). Установка и
-обновление — `scripts/skillarium.*` (они же загрузочные скрипты выпуска),
-установка сервера — `server/setup.*`, клиента — `scripts/setup-client.*`,
-мост старой раскладки — `scripts/bridge.*`, переход библиотеки —
-`release/migrate_library.py` и [docs/migration.md](docs/migration.md). Библиотека скиллов
+Репозиторий движка: клиент (`client/`, Rust), сервер (`server/`,
+Python), приложение (`app/`, Electron и React на TypeScript), шаблон библиотеки
+(`templates/library/`) и сборка выпусков (`release/`). Загрузочные скрипты
+выпуска и запуск клиента — `scripts/skillarium.*`, установка сервера —
+`server/setup.*`, переход библиотеки — `release/migrate_library.py` и
+[docs/migration.md](docs/migration.md). Библиотека скиллов
 пользователя (`skills/<name>/`, `sources.json`, `agent-skills.json`,
 `upstream/<name>/`) — отдельный репозиторий; здесь её нет, тесты создают
 временные библиотеки из шаблона. История agent-skills и agent-skills-updater
@@ -23,7 +22,7 @@
 только `manage.py assign-server`. Не меняй личные настройки автора Git
 пользователя: служебная идентичность задаётся на одну команду.
 
-Новый скилл добавляет `skillarium add <ссылка или папка>` (`manage.py add`);
+Новый скилл добавляет `skillarium add <ссылка или папка>`;
 обновления и конфликты разбирает встроенный скилл
 [review-skill-updates](client/skills/review-skill-updates/SKILL.md). Команды и
 границы автоматизации: [README.md](README.md), [server/README.md](server/README.md).
@@ -34,22 +33,32 @@
 репозитории. Ручные правки клиентских копий на станциях не затирай
 reset/clean: сравни с эталоном и перенеси нужное.
 
-Клиентам Python не нужен; Python нужен только исполнителю серверной логики.
-Изменения клиентских файлов делай в корне и обновляй
-`python3 server/manage.py client-manifest --write`; новые клиентские файлы
-добавляй в `CLIENT_FILES` (server/absorb_updater.py). Изменения кода и
-документации не попадают в автоматические клиентские коммиты — сохраняй это.
-Движок не должен считать свою папку библиотекой: путь библиотеки
-передаётся явно (`--library`/`-Library`/`--repo`, `SKILLARIUM_LIBRARY`,
-конфиг Skillarium), а файлы движка берутся из папки скрипта. Единственное
-исключение — старая раскладка, где движок лежит внутри библиотеки: её папка
-проверяется после явных путей и до конфига, пока идёт миграция (этап 7 плана). Формат
+Вся логика клиента — в `client/src`, один раз для Windows и Linux; `client/build.py`
+собирает её в одну программу в `client/dist` (в Git не хранится, в выпуск кладёт
+`release/build_engine.py`): `skillarium.exe`, на Linux статические `skillarium-x86_64` и
+`skillarium-aarch64`. Команда, расписания и приложение (`app/main/client.ts`) запускают
+именно её. Вызовы Windows API и libc — только в `os_windows.rs` и `os_unix.rs`, с тем же
+набором функций. Ошибка для человека — `fail!`, без паники: `panic = "abort"` не даёт
+убрать за собой. На компьютере пользователя нельзя рассчитывать ни на что, кроме
+Git: ни Python, ни curl, ни jq, ни flock. Решения и измерения —
+[.scratch/rust-client/plan.md](.scratch/rust-client/plan.md).
+
+`install.*`, `projects.*`, `scripts/setup-client.*`, `scripts/*.vbs` и
+`scripts/skillarium.*` — пути, по которым движок вызывают задачи Планировщика,
+таймеры systemd, сервер и приложение до 1.0. Не удаляй их и не добавляй в них
+логику: они только передают аргументы. `current` переключается на движок, только когда
+его клиент запустился и назвал свою версию (`check_engine` в `client/src/engine.rs`);
+запасного движка в этих файлах нет. Файлы состояния, блокировки, имена веток и трейлеры общие с клиентами до 1.0: откат и работа рядом проверяются в `tests/test_upgrade.py`
+и `tests/test_mixed_clients.py`.
+
+Изменения кода и документации не попадают в автоматические клиентские коммиты —
+сохраняй это. Движок не считает свою папку библиотекой: путь библиотеки
+передаётся явно (`--library`/`--repo`, `SKILLARIUM_LIBRARY`, конфиг Skillarium).
+Единственное исключение — серверные команды в старой раскладке, где движок 0.2.x
+лежит внутри библиотеки. Формат
 библиотеки (`format` в `agent-skills.json`) поднимается только вместе с
-`supported_format` в `scripts/locate.*` и `SUPPORTED_FORMAT` в
-`server/hosting.py`. План распространения:
+`SUPPORTED_FORMAT` в `client/src/library.rs` и `server/hosting.py`. План распространения:
 [.scratch/skillarium-distribution/plan.md](.scratch/skillarium-distribution/plan.md).
-Интерфейсы ссылок расширяемы (`link_roots`/`Get-LinkRoots`) для проектных
-подключений.
 
 Клиент может быть подключён к нескольким библиотекам (`libraries` в конфиге,
 старое `library` — список из одной). Синхронизация и публикация идут по каждой
@@ -70,7 +79,7 @@ force-push и очистка пользовательской работы не 
 каталоги не используй. Правила PR на настоящем Gitea проверяй в отдельном
 тестовом репозитории. Установку из выпусков и настройку Gitea проверяй
 имитациями `tests/fake_releases.py` и `tests/fake_gitea.py`; реальные PATH,
-профиль и хранилище учётных данных пользователя не трогай (тесты задают
-`SKILLARIUM_HOME`, `APPDATA`, `GIT_CONFIG_GLOBAL`). Синхронизации старой
-раскладки в тестах идут с `SKILLARIUM_NO_BRIDGE=1`, кроме `test_bridge.py`. Linux-клиент проверяется на Linux (jq, flock, curl);
+профиль, задачи и хранилище учётных данных пользователя не трогай (тесты задают
+`SKILLARIUM_HOME`, `APPDATA`, `GIT_CONFIG_GLOBAL`, `SKILLARIUM_TASK_NAME`).
+Клиент проверяется на обеих системах: symlink, flock и systemd — только на Linux,
 junction и Планировщик — только нативно на Windows (`tests/README.md`).

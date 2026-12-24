@@ -5,18 +5,24 @@
 set -euo pipefail
 # Logical path: schedules written from an installed engine keep going through current.
 engine=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source "$engine/scripts/locate.sh"
-# --repo is the server spelling of --library (manage.py, run.sh).
-arguments=()
-for argument in "$@"; do
-    case "$argument" in
-        --repo) argument=--library ;;
-        --repo=*) argument=--library=${argument#--repo=} ;;
+library=''
+rest=()
+while (($#)); do
+    case "$1" in
+        --repo|--library) (($# >= 2)) || { echo "Missing folder after $1" >&2; exit 2; }; library=$2; shift 2 ;;
+        --repo=*|--library=*) library=${1#*=}; shift ;;
+        *) rest+=("$1"); shift ;;
     esac
-    arguments+=("$argument")
 done
-split_library_arg ${arguments[@]+"${arguments[@]}"} || exit 2
 set -- ${rest[@]+"${rest[@]}"}
+
+# A value for a systemd unit line: quoted, with \, ", % and $ escaped.
+unit_quote() {
+    local value=$1
+    value=${value//\\/\\\\}; value=${value//\"/\\\"}
+    value=${value//%/%%}; value=${value//\$/\$\$}
+    printf '"%s"' "$value"
+}
 unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 marker='# Managed by agent-skills-server'
 legacy_marker='# Managed by agent-skills-updater'
@@ -43,8 +49,19 @@ if [[ "$mode" == --uninstall ]]; then
     systemctl --user daemon-reload
     exit 0
 fi
-resolve_library "$library_arg" || exit 2
-library=$repo
+# The library manage.py works with: the folder or name given here, else its own default.
+library=$(python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import manage
+try:
+    path = manage.default_library(sys.argv[2] or None)
+except ValueError as error:
+    sys.exit(str(error))
+if path is None:
+    sys.exit(f"Skill library not found: pass --repo <folder> or connect one with skillarium client ({manage.config_path()})")
+if not manage.is_library(path):
+    sys.exit(f"Not a skill library: {path}")
+print(path.resolve())' "$engine/server" "$library") || exit 2
 
 for unit in agent-skills-server.service agent-skills-server.timer; do
     if [[ -e "$unit_dir/$unit" ]] && [[ $(head -n 1 "$unit_dir/$unit") != "$marker" ]]; then

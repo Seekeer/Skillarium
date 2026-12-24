@@ -2,7 +2,7 @@
 given by --library/-Library, SKILLARIUM_LIBRARY or the Skillarium
 configuration, and a library of a newer format is used read-only.
 
-The engine copy holds only the client files; it is not a library itself.
+The client runs through the files schedules and older apps call: install.*, projects.*.
 """
 import json
 import os
@@ -10,11 +10,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
-from fixture import CLIENT, HAS_BASH_CLIENT, POWERSHELL, ROOT, Library
+import client
+from fixture import HAS_BASH_CLIENT, POWERSHELL, ROOT, Library
 
-ENGINE_FILES = [item for item in CLIENT if item.endswith(('.sh', '.ps1', '.vbs'))]
 WINDOWS = os.name == 'nt'
 
 
@@ -26,9 +27,7 @@ class EngineLayout:
         self.lib.register()
         self.client = self.lib.clone('library clone', 'station')
         self.engine = self.lib.root / 'skillarium engine'
-        for relative in ENGINE_FILES:
-            (self.engine / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, self.engine / relative)
+        self.lib.engine.rename(self.engine)
         self.config_home = self.lib.root / 'config home'
 
     def env(self, **extra):
@@ -74,7 +73,7 @@ class EngineLayout:
         self.assertFalse((self.engine / 'skills').exists())
 
     def test_builtin_skills_are_linked_unless_the_library_has_them(self):
-        shutil.copytree(ROOT / 'client', self.engine / 'client')
+        shutil.copytree(ROOT / 'client' / 'skills', self.engine / 'client' / 'skills')
         builtin = self.engine / 'client' / 'skills' / 'review-skill-updates'
         # A link left by the library's own copy of the skill, which the library since dropped.
         dangling = self.lib.installed('review-skill-updates')
@@ -98,6 +97,23 @@ class EngineLayout:
         (own / 'SKILL.md').write_text('---\nname: own-check\ndescription: Library\n---\n', encoding='utf-8')
         self.run_client('sync', library=self.client)
         self.assertTrue(os.path.samefile(self.lib.installed('own-check'), own))
+
+    def test_a_foreign_link_that_looks_like_a_builtin_skill_is_kept(self):
+        shutil.copytree(ROOT / 'client' / 'skills', self.engine / 'client' / 'skills')
+        for folder, kept in (('myclient', True), ('older engine/client', False)):
+            with self.subTest(folder=folder):
+                target = self.lib.root / folder / 'skills' / 'review-skill-updates'
+                target.mkdir(parents=True)
+                link = self.lib.installed('review-skill-updates')
+                link.parent.mkdir(parents=True, exist_ok=True)
+                if WINDOWS:
+                    subprocess.run(['cmd', '/c', 'mklink', '/J', str(link), str(target)], check=True, capture_output=True)
+                else:
+                    link.symlink_to(target, target_is_directory=True)
+                output = self.run_client('sync', library=self.client, expected=1 if kept else 0)
+                self.assertEqual(f'CONFLICT (kept): {link}' in output, kept, output)
+                self.assertEqual(os.path.samefile(link, target), kept)
+                (os.rmdir if WINDOWS else os.unlink)(link)
 
     def test_environment_and_configuration_find_the_library(self):
         self.run_client('sync', env={'SKILLARIUM_LIBRARY': str(self.client)})
@@ -221,6 +237,57 @@ class ServerFormatTests(unittest.TestCase):
                                 env=dict(lib.env, SKILLARIUM_LIBRARY=str(lib.server)),
                                 capture_output=True, text=True, encoding='utf-8', cwd=str(lib.root))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class AdapterTests(unittest.TestCase):
+    """Files of the new engine that older ones call: names and values reach the client as they were given."""
+
+    VALUES = ['C:\\My Skills\\', '', 'say "hi" now', 'a\\"b', "it's", 'it’s', '$HOME', '$(throw 1)', '`', "'; exit 9; '", '; exit 9', '%PATH%', '*', 'line\nexit 9', '--force']
+    CALLS = (('install', 'legacy-install', ['-Mode', 'Review', '-Skill', *VALUES, '-Library', 'C:\\Lib']),
+             ('projects', 'projects', ['-Library', 'C:\\Lib', 'bind', *VALUES]),
+             ('scripts/setup-client', 'legacy-client', ['-Library', 'https://host/owner/skills.git', '-FromApp', '-Path', *VALUES, '-NoApp']))
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix='skillarium adapters ')
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.engine = client.copy_engine(self.root / "O'Neil engine")
+        self.received = self.root / 'received.json'
+        # In place of the client: writes down what it was given.
+        client.stand_in(self.engine)
+        self.env = dict(os.environ, RECEIVED=str(self.received), SKILLARIUM_HOME=str(self.root / 'home'))
+
+    def assert_received(self, command, expected):
+        result = subprocess.run(command, env=self.env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        self.assertEqual(result.returncode, 7, result.stdout + result.stderr)
+        self.assertEqual(json.loads(self.received.read_text(encoding='utf-8')), expected)
+        self.received.unlink()
+
+    @unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')
+    def test_bash_files(self):
+        for file, command, arguments in self.CALLS:
+            with self.subTest(file=file):
+                self.assert_received(['bash', str(self.engine / f'{file}.sh'), *arguments], [command, *arguments])
+
+    @unittest.skipUnless(POWERSHELL, 'Windows PowerShell unavailable')
+    def test_powershell_files(self):
+        shell = [POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File']
+        # The engine 0.9.0 hands the rest of its arguments to a file of the engine it has just installed.
+        caller = self.root / 'caller.ps1'
+        caller.write_text('$rest = $args[1..($args.Count - 1)]\n& $args[0] @rest\nexit $LASTEXITCODE\n', encoding='utf-8')
+        for file, command, arguments in self.CALLS:
+            path = str(self.engine / f'{file}.ps1')
+            for call in ([path], [str(caller), path]):
+                with self.subTest(file=file, through=len(call)):
+                    self.assert_received([*shell, *call, *arguments], [command, *arguments])
+
+    @unittest.skipUnless(WINDOWS, 'Windows only')
+    def test_task_of_a_library(self):
+        launcher = str(self.engine / 'scripts' / 'sync-hidden.vbs')
+        for library in ([], ["C:\\it's my library; $HOME"]):
+            with self.subTest(library=library):
+                self.assert_received([os.path.join(os.environ['SystemRoot'], 'System32', 'wscript.exe'), '//B', '//NoLogo', launcher, *library],
+                                     ['legacy-install', '--sync-only', *(['--library', *library] if library else [])])
 
 
 if __name__ == '__main__':

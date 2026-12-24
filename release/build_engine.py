@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """Build the engine archives and the update feed of one Skillarium release.
 
-The engine is the tracked files under ENGINE_PATHS at HEAD. Output (in --out):
-  skillarium-engine-<version>.tar.gz  (Linux; keeps executable bits)
+The engine is the tracked files under ENGINE_PATHS at HEAD and the clients built from the
+sources (client/build.py), each archive with those of its system. Output (in --out):
+  skillarium-engine-<version>.tar.gz  (Linux x64 and arm64; keeps executable bits)
   skillarium-engine-<version>.zip     (Windows)
   skillarium.sh, skillarium.ps1       (bootstrap: releases/latest/download/...)
   <file>.sha512                       (sha512sum format)
-  latest.json                         (feed read by `skillarium self-update` up to 0.2.3)
-  feed.json                           (the same feed, read since 0.9.0: later releases need a
-                                      Node.js that 0.2.3 cannot bring, so their latest.json
-                                      goes on naming 0.9.0 and only feed.json names them)
+  feed.json                           (read by `skillarium self-update`)
+  latest.json                         (the same for the clients before 0.9.0)
+
 App installers built before (--app) are listed in the feed as well.
 
 Archives have no top-level folder: the installer unpacks them into
@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
@@ -29,7 +30,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_PATHS = ('install.sh', 'install.ps1', 'projects.sh', 'projects.ps1', 'scripts/', 'server/',
-                'templates/', 'client/', 'README.md', '.gitattributes')
+                'templates/', 'client/skills/', 'README.md', '.gitattributes')
+# Built by client/build.py on their systems.
+CLIENTS = {'linux': ('client/dist/skillarium-x86_64', 'client/dist/skillarium-aarch64'), 'windows': ('client/dist/skillarium.exe',)}
 # Oldest library format this engine still reads (and could migrate from).
 MIN_FORMAT = 1
 DEFAULT_BASE_URL = 'https://github.com/Seekeer/Skillarium/releases/download'
@@ -44,7 +47,7 @@ def git(*args):
 
 
 def engine_files():
-    """(path, mode, blob bytes) of the engine files at HEAD, sorted."""
+    """(path, mode, blob bytes) of the tracked engine files at HEAD, sorted."""
     rows = git('ls-tree', '-r', '-z', 'HEAD').split(b'\0')
     files = []
     for row in rows:
@@ -62,15 +65,25 @@ def engine_files():
     return sorted(files)
 
 
+def clients(paths):
+    """(path, mode, bytes) of built clients; see client/build.py."""
+    files = []
+    for name in paths:
+        path = ROOT / name
+        if not path.is_file():
+            raise SystemExit(f'{name} is not built: run client/build.py on its system')
+        files.append((name, 0o755, path.read_bytes()))
+    return files
+
+
 def supported_format(files):
-    """The library format of the archived files; all three engine copies must agree."""
-    text = {name: data.decode('utf-8') for name, _, data in files}
-    value = int(re.search(r'^SUPPORTED_FORMAT = (\d+)$', text['server/hosting.py'], re.M).group(1))
-    for script, pattern in (('scripts/locate.sh', r'^supported_format=(\d+)$'),
-                            ('scripts/locate.ps1', r'^\$supportedFormat = (\d+)\s*$')):
-        found = int(re.search(pattern, text[script], re.M).group(1))
-        if found != value:
-            raise SystemExit(f'Supported format differs: server/hosting.py {value}, {script} {found}')
+    """The library format of the engine; the server and the client must agree."""
+    server = next(data for name, _, data in files if name == 'server/hosting.py').decode('utf-8')
+    value = int(re.search(r'^SUPPORTED_FORMAT = (\d+)$', server, re.M).group(1))
+    client = (ROOT / 'client' / 'src' / 'library.rs').read_text(encoding='utf-8')
+    found = int(re.search(r'^pub const SUPPORTED_FORMAT: u64 = (\d+);$', client, re.M).group(1))
+    if found != value:
+        raise SystemExit(f'Supported format differs: server/hosting.py {value}, client/src/library.rs {found}')
     return value
 
 
@@ -114,23 +127,20 @@ def app_platform(path):
     raise SystemExit(f'Unknown app installer: {path.name}')
 
 
-def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=None):
+def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     """Write the release files of one version into out; returns the feed.
 
-    files (path, mode, bytes) default to the engine at HEAD; apps are app
+    files (path, mode, bytes) default to the engine at HEAD with all clients; apps are app
     installers already in out (Skillarium-Setup-<v>.exe, Skillarium-<v>.AppImage).
-    latest: the bytes of latest.json; without them it describes this version too.
     """
-    files = sorted((engine_files() if files is None else list(files)) +
-                   [('VERSION', 0o644, (version + '\n').encode())])
-    if any(name == 'client/runtime.txt' for name, _, _ in files) and (latest is None or json.loads(latest)['version'] == version):
-        # 0.2.3 would switch to it without its Node.js and never recover.
-        raise SystemExit(f'The engine {version} needs Node.js: its latest.json must go on naming 0.9.0')
+    if files is None:
+        files = engine_files() + clients(CLIENTS['linux'] + CLIENTS['windows'])
+    files = sorted([*files, ('VERSION', 0o644, (version + '\n').encode())])
     out.mkdir(parents=True, exist_ok=True)
     base = f'skillarium-engine-{version}'
     archives = {'linux': out / f'{base}.tar.gz', 'windows': out / f'{base}.zip'}
-    build_tar(files, archives['linux'])
-    build_zip(files, archives['windows'])
+    build_tar([item for item in files if item[0] not in CLIENTS['windows']], archives['linux'])
+    build_zip([item for item in files if item[0] not in CLIENTS['linux']], archives['windows'])
     # The bootstrap scripts are published on their own: releases/latest/download/skillarium.sh.
     blobs = {name: data for name, _, data in files}
     for script in BOOTSTRAP:
@@ -141,21 +151,22 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None, latest=N
         'version': version,
         'channel': 'beta' if '-' in version else 'stable',
         'format': {'min': MIN_FORMAT, 'max': supported_format(files)},
-        'engine': {platform: entry(path, url) for platform, path in archives.items()},
+        'engine': {system: entry(path, url) for system, path in archives.items()},
         'app': {},
     }
     for app in apps:
         app = out / Path(app).name
         feed['app'][app_platform(app)] = entry(app, url)
     data = (json.dumps(feed, indent=2) + '\n').encode()
-    (out / 'feed.json').write_bytes(data)
-    (out / 'latest.json').write_bytes(latest or data)
+    for name in ('feed.json', 'latest.json'):
+        (out / name).write_bytes(data)
     return feed
 
 
 def stage(version, folder):
-    """The engine as plain files (the app bundles it as resources/engine)."""
-    for name, mode, data in sorted(engine_files() + [('VERSION', 0o644, (version + '\n').encode())]):
+    """The engine as plain files with the client of this machine (the app bundles it as resources/engine)."""
+    client = CLIENTS['windows'] if sys.platform == 'win32' else (f'client/dist/skillarium-{platform.machine()}',)
+    for name, mode, data in sorted(engine_files() + clients(client) + [('VERSION', 0o644, (version + '\n').encode())]):
         target = folder / name
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)

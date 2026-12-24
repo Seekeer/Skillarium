@@ -24,16 +24,14 @@ install_hint() {
 }
 
 missing=()
-for tool in git python3 jq curl flock; do
+for tool in git python3 curl; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
 # A host runner executes actions/checkout, which needs Node.js on this machine.
 if $runner && ! command -v node >/dev/null; then missing+=(nodejs); fi
 if ((${#missing[@]})); then
-    packages=${missing[*]}
-    packages=${packages//flock/util-linux}
     echo "Missing: ${missing[*]}. Install them first:" >&2
-    echo "  $(install_hint "$packages")" >&2
+    echo "  $(install_hint "${missing[*]}")" >&2
     exit 1
 fi
 if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))'; then
