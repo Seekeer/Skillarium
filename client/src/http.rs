@@ -152,8 +152,6 @@ fn agent(origin: &str) -> Result<Agent> {
     let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier);
     #[cfg(windows)]
     let tls = tls.provider(ureq::tls::TlsProvider::NativeTls);
-    #[cfg(unix)]
-    let tls = tls.unversioned_rustls_crypto_provider(std::sync::Arc::new(rustls::crypto::ring::default_provider()));
     let proxy = match proxy_for(origin) {
         Some(address) => Some(Proxy::new(&address).map_err(|error| Failure::new(format!("Invalid proxy address: {error}")))?),
         None => None,

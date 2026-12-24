@@ -36,8 +36,7 @@ windows-sys = { version = "0.61", features = [
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+ureq = { version = "3.6", default-features = false, features = ["rustls", "platform-verifier"] }
 
 [profile.release]
 opt-level = "s"
