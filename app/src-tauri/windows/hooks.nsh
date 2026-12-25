@@ -21,8 +21,6 @@ Var HadDesktopShortcut
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PlaceApp
   SetOutPath $INSTDIR
-  ; Files that a new engine does not have any more must not stay in it.
-  RMDir /r "$INSTDIR\engine"
   ReadRegStr $OldAppFolder HKCU "${OLD_APP}" "InstallLocation"
   StrCpy $HadDesktopShortcut 1
   ${IfNot} ${FileExists} "$DESKTOP\Skillarium.lnk"

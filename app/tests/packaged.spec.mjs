@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { OTHER, SHARED, client, linksTo, makeFixture, windows } from './fixture.mjs';
+import { OTHER, SHARED, client, linksTo, makeFixture, repo, windows } from './fixture.mjs';
 import { feed, read, serve, sha } from './releases.mjs';
 import { appDir, open, remove, until } from './window.mjs';
 
@@ -15,18 +15,13 @@ let program;
 let session;
 let releases;
 
-/** The files an installation consists of, without an installation. */
+/** What an installation consists of, without an installation: one file. */
 function unpack(folder) {
   fs.mkdirSync(folder);
-  if (!windows) {
-    const target = path.join(folder, 'Skillarium.AppImage');
-    fs.copyFileSync(path.join(appDir, 'dist-app', `Skillarium-${version}.AppImage`), target);
-    fs.chmodSync(target, 0o755);
-    return target;
-  }
-  fs.copyFileSync(path.join(appDir, 'src-tauri', 'target', 'release', 'Skillarium.exe'), path.join(folder, 'Skillarium.exe'));
-  fs.cpSync(path.join(appDir, 'build', 'engine'), path.join(folder, 'engine'), { recursive: true });
-  return path.join(folder, 'Skillarium.exe');
+  const target = path.join(folder, windows ? 'Skillarium.exe' : 'Skillarium.AppImage');
+  fs.copyFileSync(windows ? path.join(appDir, 'build', 'Skillarium.exe') : path.join(appDir, 'dist-app', `Skillarium-${version}.AppImage`), target);
+  fs.chmodSync(target, 0o755);
+  return target;
 }
 
 test.beforeEach(async () => {
@@ -63,8 +58,10 @@ test('deploys its engine and keeps a newer one', async () => {
   const engines = fixture.env.SKILLARIUM_HOME;
   const current = path.join(engines, 'current');
   expect(await about()).toEqual({ app: version, packaged: true, channel: 'stable', engine: { path: current, version } });
-  for (const file of [client, 'client/skills/review-skill-updates/SKILL.md', 'scripts/sync-hidden.vbs', 'install.sh']) {
-    expect(read(path.join(current, file)).equals(read(path.join(appDir, 'build', 'engine', file))), file).toBe(true);
+  // The client gets out of the app as it was built.
+  expect(sha(read(path.join(current, client)))).toBe(sha(read(path.join(repo, client))));
+  for (const file of ['client/skills/review-skill-updates/SKILL.md', 'scripts/sync-hidden.vbs', 'install.sh']) {
+    expect(fs.existsSync(path.join(current, file)), file).toBe(true);
   }
   if (!windows) expect(fs.statSync(path.join(current, client)).mode & 0o111).toBeTruthy();
   const use = (other) => {

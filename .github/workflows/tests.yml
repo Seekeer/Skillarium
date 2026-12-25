@@ -126,6 +126,14 @@ jobs:
           cargo test --locked
       - name: The app of a release
         run: python release/build_app.py
+      - name: The debugging port of the window
+        # WebView2 takes it from the environment, but not as administrator, as everything runs here.
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty $key -Name Skillarium.exe -Value '--remote-debugging-port=0' | Out-Null
       - name: The app lays out its engine, works with a library and updates itself
         working-directory: app
         shell: bash

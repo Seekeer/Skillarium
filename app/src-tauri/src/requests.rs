@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 use skillarium::app::{Answer, call, channel_of, engine_home, home_dir, is_library, join, version_of};
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::Engine;
@@ -81,13 +81,16 @@ fn problems(url: &str, token: &str, folder: &str, name: &str) -> Vec<String> {
 /// The same steps as `skillarium client`, without downloading the app again: the first
 /// library, or one more added to the end of the connected ones.
 #[tauri::command]
-pub async fn connect(engine: State<'_, Engine>, request: ConnectRequest) -> Reply<Answer> {
-    let engine = engine.folder.clone();
+pub async fn connect(app: AppHandle, request: ConnectRequest) -> Reply<Answer> {
     work(move || {
+        let engine = app.state::<Engine>();
         let [url, token, folder, name] = [&request.url, &request.token, &request.folder, &request.name].map(|text| text.trim());
         let problems = problems(url, token, folder, name);
         if !problems.is_empty() {
             return refusal(2, problems);
+        }
+        if let Err(error) = engine.require() {
+            return refusal(1, vec![format!("ERROR: {error}")]);
         }
         let mut args = vec!["legacy-client", "--from-app", "--library", url, "--token-file", "-"];
         for (option, value) in [("--path", folder), ("--name", name)] {
@@ -95,7 +98,7 @@ pub async fn connect(engine: State<'_, Engine>, request: ConnectRequest) -> Repl
                 args.extend([option, value]);
             }
         }
-        let mut answer = call(&engine, &args, token);
+        let mut answer = call(&engine.folder, &args, token);
         if answer.code == 0 && let Err(error) = forget_lost_choice() {
             answer.messages.push(error.message);
         }

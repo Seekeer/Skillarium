@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -85,13 +86,13 @@ class ReleaseTests(unittest.TestCase):
 
     def test_the_app_carries_the_client_of_its_system(self):
         with tempfile.TemporaryDirectory() as folder:
-            version = json.loads((ROOT / 'app' / 'package.json').read_text(encoding='utf-8'))['version']
-            subprocess.run([sys.executable, str(ROOT / 'release' / 'build_engine.py'), '--version', version, '--stage', folder],
-                           check=True, capture_output=True)
-            clients = [path.relative_to(folder).as_posix() for path in (Path(folder) / 'client' / 'dist').iterdir()]
+            archive, engine = Path(folder) / 'engine.bin', Path(folder) / 'engine'
+            build_engine.carried('1.2.3', archive)
+            shutil.unpack_archive(archive, engine, 'zip' if client.WINDOWS else 'gztar')
+            clients = [path.relative_to(engine).as_posix() for path in (engine / 'client' / 'dist').iterdir()]
             self.assertEqual(clients, [client.PROGRAM])
-            shown = subprocess.run([str(Path(folder) / client.PROGRAM), '--version'], capture_output=True, text=True)
-            self.assertEqual(shown.stdout.strip(), version)
+            shown = subprocess.run([str(engine / client.PROGRAM), '--version'], capture_output=True, text=True)
+            self.assertEqual(shown.stdout.strip(), '1.2.3')
 
     def test_version_must_match_the_app(self):
         with tempfile.TemporaryDirectory() as out:

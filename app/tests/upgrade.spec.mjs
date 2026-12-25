@@ -1,20 +1,19 @@
 // The published app 0.9.0, made with Electron, becomes this one by itself; this one updates
 // itself; it can be uninstalled. Windows: the real installer in the real profile, so only on a
 // machine that is thrown away (SKILLARIUM_REAL_INSTALL=1, as in GitHub Actions).
-import { test, expect, _electron as electron } from '@playwright/test';
+import { test, expect } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { makeFixture, windows } from './fixture.mjs';
+import { makeFixture, repo, windows } from './fixture.mjs';
 import { feed, read, serve, sha } from './releases.mjs';
-import { appDir, connect, debugging, freePort, quit, remove, until } from './window.mjs';
+import { appDir, freePort, pageOf, quit, remove, start, until } from './window.mjs';
 
 const OLD = '0.9.0';
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
 const NAME = windows ? `Skillarium-Setup-${version}.exe` : `Skillarium-${version}.AppImage`;
 const YML = windows ? 'latest.yml' : 'latest-linux.yml';
-const repo = path.resolve(appDir, '..');
 
 test.skip(process.env.SKILLARIUM_REAL_INSTALL !== '1', 'It changes the profile of the user.');
 
@@ -52,15 +51,17 @@ const redirect = (resources) => fs.writeFileSync(path.join(resources, 'app-updat
   `provider: generic\nurl: ${releases.address}/old\nupdaterCacheDirName: agent-skills-app-updater\n`);
 
 /** Lets the old app find and download this version, and install it from its window. */
-async function updateOldApp(options) {
-  const old = await electron.launch(options);
-  const page = await old.firstWindow();
-  await page.waitForFunction(() => window.skills);
+async function updateOldApp(program, args, env) {
+  const port = await freePort();
+  // The new app starts from this one: with a pipe of ours it would keep the test waiting.
+  const old = spawn(program, [...args, `--remote-debugging-port=${port}`], { env, stdio: 'ignore' });
+  const gone = new Promise((resolve) => { old.on('exit', resolve); });
+  const { browser, page } = await pageOf(port, 'file:');
   expect((await page.evaluate(() => window.skills.about())).app).toBe(OLD);
-  await expect.poll(async () => (await page.evaluate(() => window.skills.updateState())), { timeout: 120_000 }).toMatchObject({ state: 'ready', version });
-  const closed = old.waitForEvent('close');
+  await expect.poll(() => page.evaluate(() => window.skills.updateState()), { timeout: 120_000 }).toMatchObject({ state: 'ready', version });
   await page.evaluate(() => { void window.skills.installUpdate(); }).catch(() => {});
-  await closed;
+  await gone;
+  await browser.close();
 }
 
 test.describe('Windows', () => {
@@ -81,12 +82,10 @@ test.describe('Windows', () => {
   }, 120);
 
   const stopped = () => until(() => { if (running().length) throw new Error('The app is still running.'); });
-  const stale = path.join(path.dirname(program), 'engine', 'stale.txt');
-  async function openInstalled() {
-    const port = await freePort();
-    spawn(program, [], { env: { ...process.env, ...releases.env, ...debugging(port) }, stdio: 'ignore', detached: true }).unref();
-    return connect(port);
-  }
+  // An installation brings it back.
+  const uninstaller = path.join(path.dirname(program), 'uninstall.exe');
+  const reinstalled = () => until(() => fs.accessSync(uninstaller), 120);
+  const openInstalled = () => start(program, { ...process.env, ...releases.env }, { stdio: 'ignore' });
   const downloaded = (page) => expect.poll(() => page.evaluate(() => window.skills.updateState())).toMatchObject({ state: 'ready', version: '99.0.0', install: true });
 
   test('the old app becomes this one, which updates itself and can be removed', async () => {
@@ -95,7 +94,7 @@ test.describe('Windows', () => {
     redirect(path.join(oldFolder, 'resources'));
     fs.mkdirSync(path.dirname(settings), { recursive: true });
     fs.writeFileSync(settings, JSON.stringify({ library: fixture.library }));
-    await updateOldApp({ executablePath: path.join(oldFolder, 'Skillarium.exe') });
+    await updateOldApp(path.join(oldFolder, 'Skillarium.exe'), [], process.env);
 
     // The new app is started by its installer.
     quit(await started());
@@ -113,12 +112,12 @@ test.describe('Windows', () => {
     expect(await page.evaluate(() => window.skills.library())).toMatchObject({ override: fixture.library, source: 'settings', valid: true });
     expect(await page.evaluate(() => window.skills.about())).toMatchObject({ app: version, packaged: true, engine: { version } });
     await downloaded(page);
-    fs.writeFileSync(stale, 'of an older engine');
+    fs.rmSync(uninstaller);
     const before = await started();
     await page.evaluate(() => { void window.skills.installUpdate(); }).catch(() => {});
     await browser.close();
     await until(async () => { if (await started() === before) throw new Error('The app did not restart.'); }, 120);
-    expect(fs.existsSync(stale)).toBe(false);
+    await reinstalled();
     expect(installed()).toBe(`Skillarium ${version}`);
     quit(await started());
     await stopped();
@@ -126,14 +125,13 @@ test.describe('Windows', () => {
     // Closing the window installs a downloaded version as well, without starting the app.
     ({ browser, page } = await openInstalled());
     await downloaded(page);
-    fs.writeFileSync(stale, 'of an older engine');
+    fs.rmSync(uninstaller);
     await browser.close();
     quit(await started());
-    await until(() => { if (fs.existsSync(stale) || !fs.existsSync(path.join(path.dirname(stale), 'VERSION'))) throw new Error('Nothing was installed.'); });
+    await reinstalled();
     await until(() => { if (powershell("(Get-Process Setup -ErrorAction SilentlyContinue).Id")) throw new Error('The installer is still running.'); });
     await stopped();
 
-    const uninstaller = path.join(path.dirname(program), 'uninstall.exe');
     execFileSync(uninstaller, ['/S']);
     await until(() => { if (fs.existsSync(path.dirname(program))) throw new Error('The app is still there.'); });
     expect([installed(), shortcuts()]).toEqual(['', []]);
@@ -152,7 +150,7 @@ test.describe('Linux', () => {
     execFileSync(program, ['--appimage-extract'], { cwd: folder, stdio: 'ignore' });
     const unpacked = path.join(folder, 'squashfs-root');
     redirect(path.join(unpacked, 'resources'));
-    await updateOldApp({ executablePath: path.join(unpacked, 'agent-skills-app'), args: ['--no-sandbox'], env: { ...fixture.env, APPIMAGE: program } });
+    await updateOldApp(path.join(unpacked, 'agent-skills-app'), ['--no-sandbox'], { ...fixture.env, APPIMAGE: program });
     // The file keeps its name: the menu entry leads to it.
     await until(() => { if (sha(read(program)) !== sha(releases.answers[`/old/${NAME}`])) throw new Error('The AppImage is still the old one.'); });
     expect(fs.statSync(program).mode & 0o111).toBeTruthy();

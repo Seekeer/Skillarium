@@ -328,7 +328,7 @@ function Settings({ library, libraries, update, onUpdate, onChooseLibrary, onRes
         <dd>{about ? `Skillarium ${about.app}${about.packaged ? '' : ' (сборка для разработки)'}` : '…'}</dd>
         <dt>Движок</dt>
         <dd>
-          {engine ? (engine.version ? `версия ${engine.version}` : 'из папки репозитория') : '…'}
+          {engine ? (engine.version ? `версия ${engine.version}` : about?.packaged ? 'не установлен' : 'из папки репозитория') : '…'}
           {engine && <code title={engine.path}>{engine.path}</code>}
         </dd>
         <dt>Канал обновлений</dt>

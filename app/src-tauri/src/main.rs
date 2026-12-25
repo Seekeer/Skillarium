@@ -6,32 +6,43 @@ mod libraries;
 mod requests;
 mod updates;
 
-use skillarium::app::{Terminal, deploy_bundled_engine, engine_home, join, version_of};
+use skillarium::app::{Result, Terminal, deploy_bundled_engine, engine_home, join, version_of};
 use tauri::window::Color;
 use tauri::{App, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
-/// The engine this app works with.
+/// The archive this app carries, see build.rs; empty in a development build.
+const CARRIED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine"));
+
+/// The engine this app works with: the installed one, or the repository of a development build.
 pub struct Engine {
-    /// False in a development run: the engine is the repository.
     pub packaged: bool,
     /// The folder schedules and links go through.
     pub folder: String,
 }
 
-/// The app carries an engine that becomes current, unless a newer one is installed: schedules
-/// and the skillarium command run it. When its client cannot start here, the older one stays.
-fn find_engine(app: &App) -> tauri::Result<Engine> {
-    let resources = app.path().resource_dir()?.to_string_lossy().into_owned();
-    // Not every program that gets this path understands the \\?\ form of Windows.
-    let carried = join(resources.strip_prefix(r"\\?\").unwrap_or(&resources), &["engine"]);
-    if version_of(&carried).is_none() {
-        return Ok(Engine { packaged: false, folder: join(env!("CARGO_MANIFEST_DIR"), &["..", ".."]) });
+impl Engine {
+    fn find() -> Self {
+        if CARRIED.is_empty() {
+            return Self { packaged: false, folder: join(env!("CARGO_MANIFEST_DIR"), &["..", ".."]) };
+        }
+        let engine = Self { packaged: true, folder: join(&engine_home(), &["current"]) };
+        // An older engine stays when the client of the carried one cannot start here.
+        if let Err(error) = engine.deploy() {
+            eprintln!("{error}");
+        }
+        engine
     }
-    if let Err(error) = deploy_bundled_engine(&Terminal, &carried, &engine_home()) {
-        eprintln!("{error}");
+
+    /// The engine of the app becomes current, unless a newer one is installed: schedules and the
+    /// skillarium command run it.
+    fn deploy(&self) -> Result<()> {
+        deploy_bundled_engine(&Terminal, CARRIED, &engine_home())
     }
-    let current = join(&engine_home(), &["current"]);
-    Ok(Engine { packaged: true, folder: if version_of(&current).is_some() { current } else { carried } })
+
+    /// A library is connected to schedules, which need an engine: brings it, or tells why not.
+    pub fn require(&self) -> Result<()> {
+        if self.packaged && version_of(&self.folder).is_none() { self.deploy() } else { Ok(()) }
+    }
 }
 
 fn open_window(app: &App) -> tauri::Result<()> {
@@ -60,7 +71,7 @@ fn main() {
             requests::pick_folder, requests::projects, requests::update_state, requests::use_library,
         ])
         .setup(|app| {
-            let engine = find_engine(app)?;
+            let engine = Engine::find();
             app.manage(updates::Updates::new(engine.packaged));
             app.manage(engine);
             open_window(app)?;

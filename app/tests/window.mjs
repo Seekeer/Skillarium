@@ -33,14 +33,11 @@ export async function until(action, seconds = 60) {
 /** Deletes a profile: the processes of WebView2 live a little longer than the window. */
 export const remove = (folder) => until(() => fs.rmSync(folder, { recursive: true, force: true }), 30);
 
-/** For the environment of an app whose window is taken with connect(port). */
-export const debugging = (port) => ({ WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` });
-
-/** Playwright's page of a running app. */
-export async function connect(port) {
+/** Playwright's page in the browser of this port. */
+export async function pageOf(port, address) {
   const browser = await until(() => chromium.connectOverCDP(`http://127.0.0.1:${port}`));
   const page = await until(() => {
-    const found = browser.contexts()[0].pages().find((item) => item.url().startsWith('http://tauri.localhost'));
+    const found = browser.contexts()[0].pages().find((item) => item.url().startsWith(address));
     if (!found) throw new Error('The app has no window.');
     return found;
   });
@@ -48,27 +45,38 @@ export async function connect(port) {
   return { browser, page };
 }
 
+/**
+ * Starts the app and takes its window: WebView2 chooses a port and writes it into its profile.
+ * It ignores this variable when it runs as administrator; there the policy of the machine
+ * says the same, see .github/workflows/tests.yml.
+ */
+export async function start(program, env, options = {}) {
+  const file = path.join(env.LOCALAPPDATA, 'io.github.seekeer.skillarium', 'EBWebView', 'DevToolsActivePort');
+  fs.rmSync(file, { force: true });
+  const child = spawn(program, [], { env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' }, stdio: 'inherit', ...options });
+  const gone = new Promise((resolve) => { child.on('exit', resolve); });
+  try {
+    const port = await until(() => Number(fs.readFileSync(file, 'utf8').split('\n')[0]));
+    return { ...await pageOf(port, 'http://tauri.localhost'), pid: child.pid, gone };
+  } catch (error) {
+    quit(child.pid, '/F', '/T');
+    throw error;
+  }
+}
+
 export function quit(pid, ...force) {
   try { execFileSync('taskkill', ['/pid', String(pid), ...force], { stdio: 'ignore' }); } catch { /* it is gone */ }
 }
 
 async function openOnWindows(program, env) {
-  const port = await freePort();
-  const child = spawn(program, [], { env: { ...env, ...debugging(port) }, stdio: 'inherit' });
-  const gone = new Promise((resolve) => { child.on('exit', resolve); });
-  let session;
-  try { session = await connect(port); } catch (error) {
-    quit(child.pid, '/F', '/T');
-    throw error;
-  }
+  const { browser, page, pid, gone } = await start(program, env);
   return {
-    page: session.page,
-    gone,
+    page,
     /** Closes the window as a person does and waits for the app. */
     async close() {
-      await session.browser.close();
-      quit(child.pid);
-      const timer = setTimeout(() => quit(child.pid, '/F', '/T'), 15_000);
+      await browser.close();
+      quit(pid);
+      const timer = setTimeout(() => quit(pid, '/F', '/T'), 15_000);
       await gone;
       clearTimeout(timer);
     },
