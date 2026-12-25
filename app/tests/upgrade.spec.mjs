@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { makeFixture, repo, windows } from './fixture.mjs';
 import { feed, read, serve, sha } from './releases.mjs';
-import { appDir, freePort, pageOf, quit, remove, start, until } from './window.mjs';
+import { appDir, endAll, freePort, pageOf, quit, remove, start, until } from './window.mjs';
 
 const OLD = '0.9.0';
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
@@ -158,6 +158,6 @@ test.describe('Linux', () => {
     expect(fs.statSync(program).mode & 0o111).toBeTruthy();
     const current = path.join(fixture.home, '.local', 'share', 'skillarium', 'current', 'VERSION');
     await until(() => { if (fs.readFileSync(current, 'utf8').trim() !== version) throw new Error('The new app did not start.'); });
-    execFileSync('pkill', ['-f', 'Skillarium']);
+    endAll(fixture.home);
   });
 });

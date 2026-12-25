@@ -83,6 +83,15 @@ async function openOnWindows(program, env) {
   };
 }
 
+/** Linux: ends every program that was started in this profile. */
+export function endAll(home) {
+  for (const pid of fs.readdirSync('/proc').filter((name) => Number(name))) {
+    try {
+      if (fs.readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(`HOME=${home}`)) process.kill(Number(pid));
+    } catch { /* it is gone, or belongs to another user */ }
+  }
+}
+
 async function openOnLinux(program, env) {
   const port = await freePort();
   const driver = spawn('WebKitWebDriver', [`--port=${port}`], { env: { ...env, TAURI_WEBVIEW_AUTOMATION: 'true' }, stdio: 'inherit' });
@@ -94,7 +103,7 @@ async function openOnLinux(program, env) {
   };
   await until(() => fetch(`http://127.0.0.1:${port}/status`));
   const { sessionId } = await ask('POST', '', { capabilities: { alwaysMatch: { 'webkitgtk:browserOptions': { binary: program, args: [] } } } })
-    .catch((error) => { driver.kill(); throw error; });
+    .catch((error) => { endAll(env.HOME); throw error; });
   const evaluate = async (action, argument) => {
     const script = `const done = arguments[1];
       Promise.resolve((${action})(arguments[0])).then((value) => done({ value }), (error) => done({ error: String(error?.message || error) }));`;
@@ -106,8 +115,9 @@ async function openOnLinux(program, env) {
   return {
     page: { evaluate },
     async close() {
-      await ask('DELETE', `/${sessionId}`).catch(() => {}); // the app may have quit
-      driver.kill();
+      const gone = new Promise((resolve) => { driver.on('exit', resolve); });
+      endAll(env.HOME);
+      await gone;
     },
   };
 }
