@@ -134,6 +134,22 @@ test('finds a newer version on the channel of this machine and checks its downlo
   expect(await updateState(page)).toMatchObject({ state: 'disabled' });
 });
 
+test('Git does not get the libraries of the AppImage', async () => {
+  test.skip(windows, 'There is no AppImage on Windows.');
+  const seen = path.join(fixture.root, 'seen');
+  const folder = path.join(fixture.root, 'bin');
+  for (const name of [seen, folder]) fs.mkdirSync(name);
+  fs.writeFileSync(path.join(folder, 'git'), `#!/bin/sh\nenv > "${seen}/$$"\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
+  const page = await start({ SKILLARIUM_LIBRARY: fixture.library, PATH: `${folder}:${process.env.PATH}` });
+  expect(await page.evaluate(() => window.skills.status())).toMatchObject({ code: 0 });
+  const environments = fs.readdirSync(seen).map((name) => fs.readFileSync(path.join(seen, name), 'utf8'));
+  expect(environments.length).toBeGreaterThan(0);
+  for (const text of environments) {
+    expect(text).toContain(`HOME=${fixture.home}`);
+    expect(text).not.toMatch(/\.mount_|APPDIR=|PYTHONHOME=/);
+  }
+});
+
 test('a newer AppImage takes the place of this one and starts', async () => {
   test.skip(windows, 'The installer of Windows changes the real profile: see upgrade.spec.mjs.');
   // The same app with a byte more: a real one that differs.
