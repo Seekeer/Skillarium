@@ -13,8 +13,10 @@ use crate::http::{Request, request};
 use crate::installer::{Mode, run_installer};
 use crate::library::is_plain_name;
 use crate::schedule::install_updates;
+#[cfg(windows)]
+use crate::system::At;
 use crate::system::{
-    At, Output, Result, WINDOWS, canonical_path, create_folder, exists, home_dir, is_file, is_folder, join, names_in, parent, read_text, resolve,
+    Output, Result, WINDOWS, canonical_path, create_folder, exists, home_dir, is_file, is_folder, join, names_in, parent, read_text, resolve,
     same_path, variable,
 };
 use crate::terminal::read_secret;
