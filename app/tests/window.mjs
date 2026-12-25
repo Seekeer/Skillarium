@@ -45,6 +45,9 @@ export async function pageOf(port, address) {
   return { browser, page };
 }
 
+/** The environment of an app whose window a test takes. */
+export const DEBUGGED = { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' };
+
 /**
  * Starts the app and takes its window: WebView2 chooses a port and writes it into its profile.
  * It ignores this variable when it runs as administrator; there the policy of the machine
@@ -53,7 +56,7 @@ export async function pageOf(port, address) {
 export async function start(program, env, options = {}) {
   const file = path.join(env.LOCALAPPDATA, 'io.github.seekeer.skillarium', 'EBWebView', 'DevToolsActivePort');
   fs.rmSync(file, { force: true });
-  const child = spawn(program, [], { env: { ...env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=0' }, stdio: 'inherit', ...options });
+  const child = spawn(program, [], { env: { ...env, ...DEBUGGED }, stdio: 'inherit', ...options });
   const gone = new Promise((resolve) => { child.on('exit', resolve); });
   try {
     const port = await until(() => Number(fs.readFileSync(file, 'utf8').split('\n')[0]));
@@ -72,6 +75,8 @@ async function openOnWindows(program, env) {
   const { browser, page, pid, gone } = await start(program, env);
   return {
     page,
+    pid,
+    gone,
     /** Closes the window as a person does and waits for the app. */
     async close() {
       await browser.close();

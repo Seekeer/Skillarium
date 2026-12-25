@@ -3,10 +3,12 @@
 
 mod invocation;
 mod libraries;
+mod operations;
 mod requests;
 mod updates;
 
 use skillarium::app::{Result, Terminal, deploy_bundled_engine, engine_home, join, resolve, version_of};
+use operations::Operations;
 use tauri::window::Color;
 use tauri::{App, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
@@ -73,6 +75,7 @@ fn main() {
         .setup(|app| {
             let engine = Engine::find();
             app.manage(updates::Updates::new(engine.packaged));
+            app.manage(Operations::default());
             app.manage(engine);
             open_window(app)?;
             updates::start(app.handle());
@@ -80,9 +83,20 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("the app starts")
-        .run(|app, event| {
-            if let RunEvent::Exit = event {
+        .run(|app, event| match event {
+            // The window is gone already; the app goes on until its commands have ended.
+            RunEvent::ExitRequested { api, code, .. } if app.state::<Operations>().are_running() => {
+                api.prevent_exit();
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    app.state::<Operations>().finish();
+                    app.exit(code.unwrap_or(0));
+                });
+            }
+            RunEvent::Exit => {
+                app.state::<Operations>().finish();
                 updates::install_on_quit(app);
             }
+            _ => {}
         });
 }

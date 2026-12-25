@@ -31,8 +31,16 @@ Var HadDesktopShortcut
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PlaceApp
-  SetOutPath $INSTDIR
   ReadRegStr $OldAppFolder HKCU "${OLD_APP}" "InstallLocation"
+  ; The folder of the old app is removed with everything in it: the new one cannot be there.
+  ${If} $OldAppFolder != ""
+    StrLen $0 "$OldAppFolder\"
+    StrCpy $1 "$INSTDIR\" $0
+    ${If} $1 == "$OldAppFolder\"
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\Skillarium"
+    ${EndIf}
+  ${EndIf}
+  SetOutPath $INSTDIR
   StrCpy $HadDesktopShortcut 1
   ${IfNot} ${FileExists} "$DESKTOP\Skillarium.lnk"
     StrCpy $HadDesktopShortcut 0

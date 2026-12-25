@@ -6,9 +6,10 @@ use serde_json::Value;
 pub use crate::config::{ConfiguredLibrary, is_library};
 pub use crate::engine::{NewerApp, channel_of, deploy_bundled_engine, engine_home, version_of};
 pub use crate::library::is_skill_name;
+pub use crate::locks::{Lock, try_lock};
 pub use crate::system::{
-    Result, Terminal, cache_dir, config_file, create_folder, home_dir, join, local_app_data, parent, read_text, remove_tree, resolve, timestamp, variable,
-    write_text,
+    Result, Terminal, cache_dir, config_file, create_folder, home_dir, join, local_app_data, names_in, parent, random_id, read_text, remove_tree, resolve, timestamp,
+    variable, write_text,
 };
 
 use crate::config::{configured_entries, read_config};

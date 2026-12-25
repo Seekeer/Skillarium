@@ -9,6 +9,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::Engine;
 use crate::invocation::add_invocation;
 use crate::libraries::{Selection, choose, forget_lost_choice, selection};
+use crate::operations::Operations;
 use crate::updates::{self, UpdateState};
 
 type Reply<T> = Result<T, String>;
@@ -16,6 +17,15 @@ type Reply<T> = Result<T, String>;
 /// Git and the network take their time: never on the threads of the window.
 async fn work<T: Send + 'static>(action: impl FnOnce() -> T + Send + 'static) -> Reply<T> {
     tauri::async_runtime::spawn_blocking(action).await.map_err(|error| error.to_string())
+}
+
+/// A command of the client: the app does not end while it runs.
+async fn operation(app: AppHandle, action: impl FnOnce(&Engine) -> Answer + Send + 'static) -> Reply<Answer> {
+    work(move || match app.state::<Operations>().begin() {
+        Some(_running) => action(&app.state::<Engine>()),
+        None => refusal(1, vec!["Приложение закрывается.".into()]),
+    })
+    .await
 }
 
 fn refusal(code: i32, messages: Vec<String>) -> Answer {
@@ -82,8 +92,7 @@ fn problems(url: &str, token: &str, folder: &str, name: &str) -> Vec<String> {
 /// library, or one more added to the end of the connected ones.
 #[tauri::command]
 pub async fn connect(app: AppHandle, request: ConnectRequest) -> Reply<Answer> {
-    work(move || {
-        let engine = app.state::<Engine>();
+    operation(app, move |engine| {
         let [url, token, folder, name] = [&request.url, &request.token, &request.folder, &request.name].map(|text| text.trim());
         let problems = problems(url, token, folder, name);
         if !problems.is_empty() {
@@ -112,9 +121,8 @@ pub async fn connect(app: AppHandle, request: ConnectRequest) -> Reply<Answer> {
 /// `skillarium projects <args>`. library: the folder of the one library the command is about;
 /// input: what the command reads instead of standard input.
 #[tauri::command]
-pub async fn projects(engine: State<'_, Engine>, args: Vec<String>, library: Option<String>, input: Option<String>) -> Reply<Answer> {
-    let engine = engine.folder.clone();
-    work(move || {
+pub async fn projects(app: AppHandle, args: Vec<String>, library: Option<String>, input: Option<String>) -> Reply<Answer> {
+    operation(app, move |engine| {
         let found = selection();
         let Some(base) = found.base else { return refusal(1, vec!["Библиотека скиллов не подключена.".into()]) };
         // Connected libraries need no argument: an explicit one would bring back a library that a
@@ -123,7 +131,7 @@ pub async fn projects(engine: State<'_, Engine>, args: Vec<String>, library: Opt
         let mut words = vec!["projects"];
         words.extend(library.iter().flat_map(|library| ["--library", library]));
         words.extend(args.iter().map(String::as_str));
-        let mut answer = call(&engine, &words, input.as_deref().unwrap_or_default());
+        let mut answer = call(&engine.folder, &words, input.as_deref().unwrap_or_default());
         if args == ["status"] {
             add_invocation(&mut answer.json);
         }

@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OTHER, SHARED, git, linksTo, makeFixture, repo } from './fixture.mjs';
-import { appDir, open, remove } from './window.mjs';
+import { appDir, open, quit, remove } from './window.mjs';
 
 const program = path.join(appDir, 'src-tauri', 'target', 'release', 'Skillarium.exe');
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
@@ -326,6 +326,26 @@ test('switches the update policy of an external skill and shows it as pending un
   await expect(policy).toHaveAttribute('aria-checked', 'false');
   await expect(row(page, OTHER).getByText('Ждёт принятия')).toBeVisible();
   expect(git(fixture.library, fixture.env, 'log', '-1', '--format=%s')).toBe(`Set ${OTHER} update policy to confirm`);
+});
+
+test('a command that runs when the window is closed comes to its end', async () => {
+  session = await launch(fixture);
+  const { page, pid, gone } = session;
+  const link = path.join(fixture.home, '.claude', 'skills', SHARED);
+  const access = page.getByRole('switch', { name: `Глобальный доступ: ${SHARED}` });
+  await expect(access).toHaveAttribute('aria-checked', 'true');
+  // The command waits for the lock of another run: an exclusive open, UV_FS_O_EXLOCK of libuv.
+  const lock = fs.openSync(path.join(fixture.env.LOCALAPPDATA, 'agent-skills', 'bindings.lock'), fs.constants.O_RDWR | fs.constants.O_CREAT | 0x10000000);
+  await access.click();
+  await expect(access).toBeDisabled();
+  let ended = false;
+  void gone.then(() => { ended = true; });
+  quit(pid);
+  await new Promise((resolve) => { setTimeout(resolve, 2000); });
+  expect([ended, fs.existsSync(link)]).toEqual([false, true]);
+  fs.closeSync(lock);
+  await gone;
+  expect(fs.existsSync(link)).toBe(false);
 });
 
 test('a library of a newer format is shown as read-only with an update check', async () => {

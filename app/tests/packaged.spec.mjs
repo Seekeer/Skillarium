@@ -1,11 +1,12 @@
 // The app as a release has it (release/build_app.py), on both systems: it lays out the engine
 // it carries, works with a library and updates itself. It runs in a profile of its own.
 import { test, expect } from '@playwright/test';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OTHER, SHARED, client, linksTo, makeFixture, repo, windows } from './fixture.mjs';
 import { feed, read, serve, sha } from './releases.mjs';
-import { appDir, open, remove, until } from './window.mjs';
+import { DEBUGGED, appDir, open, quit, remove, until } from './window.mjs';
 
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
 const NEWER = '99.0.0';
@@ -126,9 +127,24 @@ test('finds a newer version on the channel of this machine and checks its downlo
   await stop();
   expect(sha(read(program))).toBe(before);
 
+  // Another window is another process: neither takes the download of the other one.
+  const downloads = path.join(windows ? fixture.env.LOCALAPPDATA : fixture.env.XDG_CACHE_HOME, 'agent-skills', 'app-update');
+  const installers = () => fs.readdirSync(downloads).filter((name) => fs.existsSync(path.join(downloads, name, 'installer', 'app.bin')));
+  page = await start();
+  expect(await checked(page)).toMatchObject({ state: 'ready' });
+  const [first] = installers();
+  // WebView2 shares one browser between them, if they start it alike.
+  const other = spawn(program, [], { env: { ...fixture.env, ...DEBUGGED }, stdio: 'ignore' });
+  await expect.poll(installers).toHaveLength(2);
+  expect(installers()).toContain(first);
+  if (windows) quit(other.pid, '/F'); else other.kill();
+  await stop();
+
   fs.writeFileSync(path.join(fixture.env.SKILLARIUM_HOME, 'channel'), 'beta\n');
   page = await start();
   expect(await checked(page)).toMatchObject({ state: 'ready', version: `${NEWER}-beta.1` });
+  // The downloads of processes that ended are gone.
+  expect(installers()).toHaveLength(1);
   await stop();
   page = await start({ SKILLARIUM_NO_UPDATES: '1' });
   expect(await updateState(page)).toMatchObject({ state: 'disabled' });

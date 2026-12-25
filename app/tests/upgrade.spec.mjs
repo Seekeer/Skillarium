@@ -135,6 +135,14 @@ test.describe('Windows', () => {
     execFileSync(uninstaller, ['/S']);
     await until(() => { if (fs.existsSync(path.dirname(program))) throw new Error('The app is still there.'); });
     expect([installed(), shortcuts()]).toEqual(['', []]);
+    // The folder of the old app is no place for the new one: the old uninstaller empties it.
+    execFileSync(path.join(folder, `Skillarium-Setup-${OLD}.exe`), ['/S']);
+    await until(() => fs.accessSync(path.join(oldFolder, 'Skillarium.exe')));
+    execFileSync(path.join(appDir, 'dist-app', NAME), ['/S', `/D=${oldFolder}`]);
+    expect([installed(), fs.existsSync(program), fs.existsSync(oldFolder)]).toEqual([`Skillarium ${version}`, true, false]);
+    execFileSync(uninstaller, ['/S']);
+    await until(() => { if (fs.existsSync(path.dirname(program))) throw new Error('The app is still there.'); });
+
     // The engine, which schedules use, and the settings stay.
     expect(fs.readFileSync(path.join(local, 'Skillarium', 'current', 'VERSION'), 'utf8').trim()).toBe(version);
     expect(fs.existsSync(settings)).toBe(true);

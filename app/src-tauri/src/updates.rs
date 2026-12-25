@@ -9,8 +9,10 @@ use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use skillarium::app::{NewerApp, Result, cache_dir, join, parent, remove_tree, timestamp, variable};
+use skillarium::app::{Lock, NewerApp, Result, cache_dir, create_folder, join, names_in, parent, random_id, remove_tree, timestamp, try_lock, variable};
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::operations::Operations;
 
 const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 
@@ -35,6 +37,8 @@ pub struct Updates {
     state: Mutex<UpdateState>,
     /// The downloaded installer, until it is started.
     installer: Mutex<Option<String>>,
+    /// The folder of this process for downloads, once it needs one.
+    folder: Mutex<Option<(String, Lock)>>,
 }
 
 impl Updates {
@@ -47,7 +51,7 @@ impl Updates {
             None => "idle",
         };
         let install = variable("SKILLARIUM_NO_INSTALL").is_none();
-        Self { state: Mutex::new(UpdateState { state, install, ..Default::default() }), installer: Mutex::default() }
+        Self { state: Mutex::new(UpdateState { state, install, ..Default::default() }), installer: Mutex::default(), folder: Mutex::default() }
     }
 }
 
@@ -71,8 +75,40 @@ fn publish(app: &AppHandle, change: impl FnOnce(&mut UpdateState)) {
     let _ = app.emit("update", next);
 }
 
-fn folder() -> String {
+/// Two windows are two processes, and each keeps its own download: a folder in here belongs to
+/// the process that holds the lock in it.
+fn downloads() -> String {
     join(&cache_dir(), &["app-update"])
+}
+
+/// Removes the downloads of processes that ended. An installer that still runs keeps its file
+/// until the next start.
+fn clean() {
+    for name in names_in(&downloads()).unwrap_or_default() {
+        let folder = join(&downloads(), &[&name]);
+        if matches!(try_lock(&join(&folder, &["lock"])), Ok(Some(_))) {
+            let _ = remove_tree(&folder);
+        }
+    }
+}
+
+fn own_folder() -> Result<(String, Lock)> {
+    let folder = join(&downloads(), &[&random_id(4)]);
+    create_folder(&folder)?;
+    match try_lock(&join(&folder, &["lock"]))? {
+        Some(lock) => Ok((folder, lock)),
+        None => own_folder(),
+    }
+}
+
+/// Where this process downloads to.
+fn folder(app: &AppHandle) -> Result<String> {
+    let updates = app.state::<Updates>();
+    let mut own = lock(&updates.folder);
+    if own.is_none() {
+        *own = Some(own_folder()?);
+    }
+    Ok(own.as_ref().map(|(folder, _)| join(folder, &["installer"])).unwrap_or_default())
 }
 
 pub fn start(app: &AppHandle) {
@@ -81,11 +117,9 @@ pub fn start(app: &AppHandle) {
     }
     let app = app.clone();
     thread::spawn(move || {
-        // The installer of this version, and the downloads of the app before 1.0. One that
-        // still runs keeps its file until the next start.
-        for folder in [folder(), join(&parent(&cache_dir()), &["agent-skills-app-updater"])] {
-            let _ = remove_tree(&folder);
-        }
+        clean();
+        // The downloads of the app before 1.0; its installer may still run until the next start.
+        let _ = remove_tree(&join(&parent(&cache_dir()), &["agent-skills-app-updater"]));
         loop {
             check(&app);
             thread::sleep(CHECK_EVERY);
@@ -122,7 +156,7 @@ fn checked(state: &UpdateState) -> UpdateState {
 fn find(app: &AppHandle, installed: &str) -> Result<bool> {
     let Some(newer) = NewerApp::find(installed)? else { return Ok(false) };
     publish(app, |state| *state = UpdateState { state: "downloading", version: Some(newer.version.clone()), ..checked(state) });
-    let installer = newer.download(&folder(), &|percent| {
+    let installer = newer.download(&folder(app)?, &|percent| {
         if state(app).percent != Some(percent) {
             publish(app, |state| state.percent = Some(percent));
         }
@@ -143,10 +177,16 @@ fn take_installer(app: &AppHandle) -> Option<String> {
 /// Installs the downloaded version and starts it.
 pub fn install_now(app: &AppHandle) {
     let Some(installer) = take_installer(app) else { return };
+    let operations = app.state::<Operations>();
+    // The installer closes the app by itself.
+    operations.finish();
     match install(&installer, true) {
         Ok(()) if cfg!(windows) => app.exit(0),
         Ok(()) => app.restart(),
-        Err(error) => publish(app, |state| *state = UpdateState { state: "error", message: Some(error), ..checked(state) }),
+        Err(error) => {
+            operations.resume();
+            publish(app, |state| *state = UpdateState { state: "error", message: Some(error), ..checked(state) });
+        }
     }
 }
 
