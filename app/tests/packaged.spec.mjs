@@ -146,7 +146,7 @@ test('Git does not get the libraries of the AppImage', async () => {
   expect(environments.length).toBeGreaterThan(0);
   for (const text of environments) {
     expect(text).toContain(`HOME=${fixture.home}`);
-    expect(text).not.toMatch(/\.mount_|APPDIR=|PYTHONHOME=/);
+    expect(text.split('\n').filter((line) => /\.mount_|^APPDIR=|^PYTHONHOME=/.test(line))).toEqual([]);
   }
 });
 

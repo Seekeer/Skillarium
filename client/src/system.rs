@@ -242,6 +242,8 @@ pub fn run(file: &str, args: &[&str], environment: &[(&str, &str)], input: &[u8]
                 None => command.env_remove(name),
             };
         }
+        // The image is also the current folder; a program that stays would keep it mounted.
+        command.current_dir("/");
     }
     command.args(args).envs(environment.iter().copied());
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
