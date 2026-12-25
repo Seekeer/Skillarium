@@ -6,7 +6,7 @@ mod libraries;
 mod requests;
 mod updates;
 
-use skillarium::app::{Result, Terminal, deploy_bundled_engine, engine_home, join, version_of};
+use skillarium::app::{Result, Terminal, deploy_bundled_engine, engine_home, join, resolve, version_of};
 use tauri::window::Color;
 use tauri::{App, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
@@ -23,7 +23,7 @@ pub struct Engine {
 impl Engine {
     fn find() -> Self {
         if CARRIED.is_empty() {
-            return Self { packaged: false, folder: join(env!("CARGO_MANIFEST_DIR"), &["..", ".."]) };
+            return Self { packaged: false, folder: resolve(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")) };
         }
         let engine = Self { packaged: true, folder: join(&engine_home(), &["current"]) };
         // An older engine stays when the client of the carried one cannot start here.

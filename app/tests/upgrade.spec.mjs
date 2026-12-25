@@ -145,13 +145,15 @@ test.describe('Linux', () => {
   test.skip(windows);
 
   test('the old AppImage becomes this one', async () => {
-    const program = await download(`Skillarium-${OLD}.AppImage`);
+    // `skillarium client` installs it under this name. The old app keeps only a name without a version.
+    const program = path.join(folder, 'Skillarium.AppImage');
+    fs.renameSync(await download(`Skillarium-${OLD}.AppImage`), program);
     // The address of updates is inside: the old app runs unpacked and still replaces its file.
     execFileSync(program, ['--appimage-extract'], { cwd: folder, stdio: 'ignore' });
     const unpacked = path.join(folder, 'squashfs-root');
     redirect(path.join(unpacked, 'resources'));
     await updateOldApp(path.join(unpacked, 'agent-skills-app'), ['--no-sandbox'], { ...fixture.env, APPIMAGE: program });
-    // The file keeps its name: the menu entry leads to it.
+    // The menu entry leads to this file.
     await until(() => { if (sha(read(program)) !== sha(releases.answers[`/old/${NAME}`])) throw new Error('The AppImage is still the old one.'); });
     expect(fs.statSync(program).mode & 0o111).toBeTruthy();
     const current = path.join(fixture.home, '.local', 'share', 'skillarium', 'current', 'VERSION');

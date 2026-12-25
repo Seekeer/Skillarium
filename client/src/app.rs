@@ -7,7 +7,7 @@ pub use crate::config::{ConfiguredLibrary, is_library};
 pub use crate::engine::{NewerApp, channel_of, deploy_bundled_engine, engine_home, version_of};
 pub use crate::library::is_skill_name;
 pub use crate::system::{
-    Result, Terminal, cache_dir, config_file, create_folder, home_dir, join, local_app_data, parent, read_text, remove_tree, rename, timestamp, variable,
+    Result, Terminal, cache_dir, config_file, create_folder, home_dir, join, local_app_data, parent, read_text, remove_tree, resolve, timestamp, variable,
     write_text,
 };
 
