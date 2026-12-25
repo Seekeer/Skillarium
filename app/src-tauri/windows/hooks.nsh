@@ -8,9 +8,20 @@
 !macroend
 
 ; Before the pages are shown; a silent installation has none.
-!define MUI_CUSTOMFUNCTION_GUIINIT PlaceAppOnPages
-Function PlaceAppOnPages
+!define MUI_CUSTOMFUNCTION_GUIINIT PreparePages
+Function PreparePages
   !insertmacro PlaceApp
+  ; "Restart and update" of the app before 1.0 means no questions, only the progress: /P.
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "--updated" $1
+  ${IfNot} ${Errors}
+    ${GetOptions} $0 "/P" $1
+    ${If} ${Errors}
+      Exec '"$EXEPATH" /P $0'
+      Quit
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 ; The app before 1.0 was built by electron-builder, which knows it under this name.
@@ -36,8 +47,10 @@ Var HadDesktopShortcut
     InitPluginsDir
     CopyFiles /SILENT "$OldAppFolder\Uninstall Skillarium.exe" "$PLUGINSDIR\old-uninstaller.exe"
     ExecWait '"$PLUGINSDIR\old-uninstaller.exe" /S /KEEP_APP_DATA /currentuser --keep-shortcuts --updated _?=$OldAppFolder'
-    ${If} $HadDesktopShortcut = 0
-    ${AndIf} ${Silent}
+    ; On the desktop only where it was; the last page of the installer offers it as well.
+    ${If} $HadDesktopShortcut = 1
+      Call CreateOrUpdateDesktopShortcut
+    ${Else}
       Delete "$DESKTOP\Skillarium.lnk"
     ${EndIf}
   ${EndIf}
