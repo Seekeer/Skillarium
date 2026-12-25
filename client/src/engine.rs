@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 use sha2::{Digest, Sha512};
 
-use crate::archive::{read_mark, read_tar_gz, read_zip, unpack};
+use crate::archive::{ArchiveFile, read_mark, read_tar_gz, read_zip, unpack};
 use crate::config::{configured_entries, read_config};
 use crate::git::git_answer;
 use crate::http::{Request, download, request};
@@ -17,7 +17,7 @@ use crate::links::{create_link, remove_link};
 use crate::locks::{Lock, try_lock};
 use crate::schedule::repair_updates;
 use crate::system::{
-    Failure, Output, Result, Silent, WINDOWS, copy_tree, create_folder, hex, home_dir, is_file, is_folder, is_present, join, local_app_data, names_in,
+    Failure, Output, Result, Silent, WINDOWS, base_name, create_folder, hex, home_dir, is_file, is_folder, is_present, join, local_app_data, names_in,
     random_id, read_text, remove_file, remove_tree, rename, run, variable, write_file, xdg_folder,
 };
 use crate::{fail, regex};
@@ -88,7 +88,7 @@ fn read_state(home: &str, name: &str) -> String {
     read_text(&join(home, &[name])).map(|text| text.trim().to_string()).unwrap_or_default()
 }
 
-fn channel_of(home: &str) -> &'static str {
+pub fn channel_of(home: &str) -> &'static str {
     if read_state(home, "channel") == "beta" { "beta" } else { "stable" }
 }
 
@@ -200,6 +200,7 @@ fn check_engine(output: &dyn Output, engine: &str) -> Result<bool> {
 // --- Releases -------------------------------------------------------------------------------
 
 struct ReleaseFile {
+    name: String,
     url: String,
     sha512: String,
     size: usize,
@@ -208,12 +209,13 @@ struct ReleaseFile {
 impl ReleaseFile {
     fn of(entry: &Value) -> Option<Self> {
         let sha512 = entry["sha512"].as_str().filter(|text| regex!("^[0-9a-f]{128}$").is_match(text))?;
-        Some(Self { url: entry["url"].as_str()?.to_string(), sha512: sha512.to_string(), size: entry["size"].as_u64()? as usize })
+        let name = base_name(entry["file"].as_str().unwrap_or("app"));
+        Some(Self { name, url: entry["url"].as_str()?.to_string(), sha512: sha512.to_string(), size: entry["size"].as_u64()? as usize })
     }
 
     /// Downloads the file and checks its size and checksum.
-    fn download(&self) -> Result<Vec<u8>> {
-        let data = download(&self.url)?;
+    fn download(&self, progress: &dyn Fn(usize)) -> Result<Vec<u8>> {
+        let data = download(&self.url, progress)?;
         if data.len() != self.size || hex(&Sha512::digest(&data)) != self.sha512 {
             fail!("Checksum mismatch for {}; nothing changed.", self.url);
         }
@@ -280,9 +282,35 @@ impl Feed {
 /// that release has no app for this system.
 pub fn download_app(engine: &str) -> Result<Option<(String, Vec<u8>)>> {
     let release: Value = read_text(&join(engine, &["release.json"])).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    let entry = &release["app"][PLATFORM];
-    let Some(file) = ReleaseFile::of(entry) else { return Ok(None) };
-    Ok(Some((crate::system::base_name(entry["file"].as_str().unwrap_or("app")), file.download()?)))
+    let Some(file) = ReleaseFile::of(&release["app"][PLATFORM]) else { return Ok(None) };
+    let data = file.download(&|_| {})?;
+    Ok(Some((file.name, data)))
+}
+
+/// The app of a release that is newer than the installed one.
+pub struct NewerApp {
+    pub version: String,
+    file: ReleaseFile,
+}
+
+impl NewerApp {
+    /// Of the newest release of the channel of this machine; None: there is none for this system.
+    pub fn find(installed: &str) -> Result<Option<Self>> {
+        let feed = Feed::read(channel_of(&engine_home()), "")?;
+        let release: Value = serde_json::from_str(&feed.document).unwrap_or_default();
+        let file = ReleaseFile::of(&release["app"][PLATFORM]);
+        Ok(file.filter(|_| is_newer(&feed.version, Some(installed)).unwrap_or(false)).map(|file| Self { version: feed.version, file }))
+    }
+
+    /// Puts the installer into an empty folder and returns its path. progress: of 100.
+    pub fn download(&self, folder: &str, progress: &dyn Fn(usize)) -> Result<String> {
+        let data = self.file.download(&|bytes| progress(bytes * 100 / self.file.size.max(1)))?;
+        remove_tree(folder)?;
+        create_folder(folder)?;
+        let installer = join(folder, &[&self.file.name]);
+        write_file(&installer, data)?;
+        Ok(installer)
+    }
 }
 
 /// Every library this machine uses: the connected ones, plus SKILLARIUM_LIBRARY when it is a
@@ -322,14 +350,18 @@ fn is_compatible(output: &dyn Output, feed: &Feed) -> Result<bool> {
     Ok(ok)
 }
 
+/// The files of an engine archive for this system.
+fn read_archive(archive: &[u8]) -> Result<Vec<ArchiveFile>> {
+    if WINDOWS { read_zip(archive) } else { read_tar_gz(archive) }
+}
+
 /// Unpacks a release into versions/, unless it is there, and starts it. repair: also in place of
 /// one that does not start any more. False: there is none for this system.
 fn fetch_version(output: &dyn Output, home: &str, feed: &Feed, repair: bool) -> Result<bool> {
     let target = join(home, &["versions", &feed.version]);
     if version_of(&target).is_none() || (repair && !matches!(check_engine(&Silent, &target), Ok(true))) {
-        let archive = feed.archive.download()?;
-        let files = if WINDOWS { read_zip(&archive) } else { read_tar_gz(&archive) };
-        let files = files.map_err(|error| Failure::new(format!("Broken archive: {} ({error})", feed.archive.url)))?;
+        let archive = feed.archive.download(&|_| {})?;
+        let files = read_archive(&archive).map_err(|error| Failure::new(format!("Broken archive: {} ({error})", feed.archive.url)))?;
         place_version(home, &feed.version, |folder| {
             unpack(&files, folder)?;
             // The feed stays with the version: the server pins the library's PR check to it.
@@ -497,14 +529,20 @@ pub fn installed_engine() -> Option<String> {
     version_of(&current).map(|_| current)
 }
 
-/// The app carries the engine of its own release: it is placed into versions/ and becomes
-/// current unless current is already newer (a beta self-update), so the app never downgrades it.
-pub fn deploy_bundled_engine(output: &dyn Output, bundled: &str, home: &str) -> Result<()> {
-    let Some(version) = version_of(bundled).filter(|version| is_version(version)) else { fail!("No engine in {bundled}") };
+/// The app carries the engine of its own release as an archive for its system: it is placed
+/// into versions/ and becomes current unless current is already newer (a beta self-update), so
+/// the app never downgrades it.
+pub fn deploy_bundled_engine(output: &dyn Output, archive: &[u8], home: &str) -> Result<()> {
+    deploy_files(output, &read_archive(archive)?, home)
+}
+
+fn deploy_files(output: &dyn Output, files: &[ArchiveFile], home: &str) -> Result<()> {
+    let version = files.iter().find(|file| file.name == "VERSION").map(|file| String::from_utf8_lossy(&file.data).trim().to_string());
+    let Some(version) = version.filter(|version| is_version(version)) else { fail!("The app has no engine.") };
     let placed = join(home, &["versions", &version]);
     let _lock = update_lock(home)?;
     if version_of(&placed).as_ref() != Some(&version) {
-        place_version(home, &version, |folder| copy_tree(bundled, folder))?;
+        place_version(home, &version, |folder| unpack(files, folder))?;
     }
     let installed = version_of(&join(home, &["current"])).filter(|version| is_version(version));
     if is_newer(&version, installed.as_deref())? && check_engine(output, &placed)? {
@@ -517,6 +555,7 @@ pub fn deploy_bundled_engine(output: &dyn Output, bundled: &str, home: &str) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::archive::Kind;
     use crate::system::{Collected, Disposable, temp_dir};
 
     #[test]
@@ -533,60 +572,52 @@ mod tests {
     }
 
     /// An engine before 1.0: scripts and no program.
-    fn bundle(root: &str, version: &str) -> String {
-        let folder = join(root, &[&format!("bundle-{version}")]);
-        create_folder(&join(&folder, &["scripts"])).unwrap();
-        write_file(&join(&folder, &["VERSION"]), format!("{version}\n")).unwrap();
-        for name in ["client.ps1", "client.sh"] {
-            write_file(&join(&folder, &["scripts", name]), format!("# engine {version}\n")).unwrap();
-        }
-        folder
+    fn bundle(version: &str) -> Vec<ArchiveFile> {
+        let file = |name: &str| ArchiveFile { name: name.into(), kind: Kind::File, executable: false, data: format!("{version}\n").into_bytes() };
+        ["scripts/client.ps1", "scripts/client.sh", "VERSION"].map(file).into()
     }
 
     #[test]
-    fn the_bundled_engine_becomes_current_and_follows_app_updates() {
+    fn the_engine_of_the_app_becomes_current_and_follows_its_updates() {
         let root = Disposable(join(&temp_dir(), &[&format!("skillarium app engine {}", random_id(4))]));
         let output = Collected::default();
         let (home, versions) = (join(&root.0, &["home"]), join(&root.0, &["home", "versions"]));
         let current = || version_of(&join(&home, &["current"])).unwrap();
         for version in ["0.1.0", "0.1.0", "0.2.0"] {
-            deploy_bundled_engine(&output, &bundle(&root.0, version), &home).unwrap();
+            deploy_files(&output, &bundle(version), &home).unwrap();
             assert_eq!(current(), version);
         }
         assert!(crate::system::is_link(&join(&home, &["current"])));
         assert_eq!(history(&home), ["0.1.0", "0.2.0"]);
         // An older app (or a newer engine from a beta self-update) never downgrades current.
-        deploy_bundled_engine(&output, &bundle(&root.0, "0.1.0"), &home).unwrap();
+        deploy_files(&output, &bundle("0.1.0"), &home).unwrap();
         assert_eq!(current(), "0.2.0");
         for version in ["0.3.0", "0.4.0", "0.5.0"] {
-            deploy_bundled_engine(&output, &bundle(&root.0, version), &home).unwrap();
+            deploy_files(&output, &bundle(version), &home).unwrap();
         }
         assert_eq!(names_in(&versions).unwrap(), ["0.3.0", "0.4.0", "0.5.0"]);
 
         // An engine whose client does not start, or that has none, does not replace a working one.
-        let dead = bundle(&root.0, "0.6.0");
-        create_folder(&join(&dead, &["client", "dist"])).unwrap();
-        write_file(&client_program(&dead), "This is not a program.").unwrap();
-        crate::archive::set_executable(&client_program(&dead), true).unwrap();
-        let refusal = deploy_bundled_engine(&output, &dead, &home).unwrap_err().message;
+        let mut dead = bundle("0.6.0");
+        dead.push(ArchiveFile { name: client_program(""), kind: Kind::File, executable: true, data: b"This is not a program.".to_vec() });
+        let refusal = deploy_files(&output, &dead, &home).unwrap_err().message;
         assert!(refusal.contains("Skillarium 0.6.0 does not start on this computer"), "{refusal}");
-        let foreign = bundle(&root.0, "0.7.0");
-        remove_tree(&join(&foreign, &["scripts"])).unwrap();
-        deploy_bundled_engine(&output, &foreign, &home).unwrap();
+        deploy_files(&output, &bundle("0.7.0")[2..], &home).unwrap();
         assert!(output.messages.borrow().last().unwrap().contains("has no client for this system"));
         assert_eq!(current(), "0.5.0");
 
         // Another update is running: nothing changes under it.
         let lock = update_lock(&home).unwrap();
-        assert!(deploy_bundled_engine(&output, &bundle(&root.0, "0.8.0"), &home).unwrap_err().message.contains("Another Skillarium update"));
+        assert!(deploy_files(&output, &bundle("0.8.0"), &home).unwrap_err().message.contains("Another Skillarium update"));
         drop(lock);
     }
 
     #[test]
-    fn a_bundle_without_a_valid_version_is_not_deployed() {
+    fn an_app_without_an_engine_deploys_nothing() {
         let root = Disposable(join(&temp_dir(), &[&format!("skillarium app engine {}", random_id(4))]));
         let home = join(&root.0, &["home"]);
-        assert!(deploy_bundled_engine(&Collected::default(), &root.0, &home).unwrap_err().message.contains("No engine"));
+        assert!(deploy_files(&Collected::default(), &bundle("next"), &home).unwrap_err().message.contains("no engine"));
+        assert!(deploy_bundled_engine(&Collected::default(), b"", &home).is_err());
         assert!(!is_present(&home));
     }
 }

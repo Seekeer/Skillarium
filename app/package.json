@@ -9,88 +9,24 @@
   },
   "homepage": "https://github.com/Seekeer/Skillarium",
   "type": "module",
-  "main": "dist/main/main.cjs",
   "scripts": {
-    "client": "node client.mjs",
-    "build": "node build.mjs && vite build",
     "check": "tsc --noEmit",
-    "start": "npm run client && npm run build && electron .",
-    "test": "npm run check && npm run client && npm run build && node --test \"tests/unit/*.test.ts\" && node node_modules/electron/install.js && playwright test",
-    "test:packaged": "playwright test --config playwright.packaged.config.mjs",
-    "dist": "npm run build && electron-builder --publish never"
-  },
-  "build": {
-    "appId": "io.github.seekeer.skillarium",
-    "productName": "Skillarium",
-    "directories": {
-      "output": "dist-app"
-    },
-    "files": [
-      "dist/**",
-      "package.json"
-    ],
-    "extraResources": [
-      {
-        "from": "build/engine",
-        "to": "engine"
-      },
-      {
-        "from": "../assets/brand/png/skillarium-icon-256.png",
-        "to": "icon.png"
-      }
-    ],
-    "icon": "../assets/brand/png/skillarium-icon-512.png",
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "artifactName": "Skillarium-Setup-${version}.exe"
-    },
-    "nsis": {
-      "oneClick": true,
-      "perMachine": false,
-      "deleteAppDataOnUninstall": false
-    },
-    "linux": {
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "category": "Development",
-      "artifactName": "Skillarium-${version}.AppImage"
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "Seekeer",
-        "repo": "Skillarium"
-      }
-    ]
-  },
-  "dependencies": {
-    "electron-updater": "6.8.11"
+    "build": "vite build && tauri build --no-bundle",
+    "start": "npm run build && \"src-tauri/target/release/Skillarium\"",
+    "test": "npm run check && node --test \"tests/unit/*.test.ts\" && npm run build && playwright test",
+    "test:packaged": "playwright test --config playwright.packaged.config.mjs"
   },
   "devDependencies": {
     "@fontsource/ibm-plex-sans": "^5.2.8",
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@fontsource/unbounded": "^5.2.8",
     "@playwright/test": "^1.56.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "24.19.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^5.0.0",
-    "electron": "^45.2.1",
-    "electron-builder": "26.18.0",
-    "esbuild": "0.28.2",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "typescript": "7.1.2",

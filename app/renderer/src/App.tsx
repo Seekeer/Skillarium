@@ -1,20 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { About, Answer, ConflictResolution, LibraryStatus, Selection, SkillsApi, Status, UpdateState } from '../../shared/api.ts';
+import { api, type About, type Answer, type ConflictResolution, type LibraryStatus, type Selection, type Status, type UpdateState } from './api.ts';
 import {
   CELL_TEXT, INVOCATION, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
   policyCaption, problems, sortRows, syncCaption, updateSummary, type Project, type ProjectEntry, type Row, type Sort,
 } from './model.ts';
 import Resolver, { type Conflict } from './Resolver.tsx';
 import mark from '../../../assets/brand/skillarium-icon.svg';
-
-declare global {
-  interface Window {
-    /** Exposed by main/preload.ts. */
-    skills: SkillsApi;
-  }
-}
-
-const api = window.skills;
 
 interface Notice {
   tone: 'info' | 'warn' | 'error';
@@ -26,8 +17,7 @@ interface Notice {
 type SyncCheck = (Conflict & { state: 'conflict' } | { state: 'ok'; title: string } | { state: 'error'; title: string; messages: string[] })
   & { path: string };
 
-// Electron prefixes errors of the main process; the user needs only the reason.
-const reason = (error: unknown): string => String((error as Error | undefined)?.message || error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+const reason = (error: unknown): string => String((error as Error | undefined)?.message || error);
 
 // Known failures of the client setup, said in plain words; the raw lines stay below.
 function explainConnect(messages: string[]): string {
@@ -312,7 +302,6 @@ const CHANNEL_TEXT = { stable: 'стабильный', beta: 'предварит
 const OVERRIDE_TEXT: Partial<Record<Selection['source'], string>> = {
   environment: 'Папка задана переменной окружения SKILLARIUM_LIBRARY',
   settings: 'Папка выбрана в приложении',
-  development: 'Папка репозитория разработки',
 };
 
 interface SettingsProps {
@@ -339,7 +328,7 @@ function Settings({ library, libraries, update, onUpdate, onChooseLibrary, onRes
         <dd>{about ? `Skillarium ${about.app}${about.packaged ? '' : ' (сборка для разработки)'}` : '…'}</dd>
         <dt>Движок</dt>
         <dd>
-          {engine ? (engine.version ? `версия ${engine.version}` : 'из папки репозитория') : '…'}
+          {engine ? (engine.version ? `версия ${engine.version}` : about?.packaged ? 'не установлен' : 'из папки репозитория') : '…'}
           {engine && <code title={engine.path}>{engine.path}</code>}
         </dd>
         <dt>Канал обновлений</dt>

@@ -10,12 +10,14 @@ sources (client/build.py), each archive with those of its system. Output (in --o
   feed.json                           (read by `skillarium self-update`)
   latest.json                         (the same for the clients before 0.9.0)
 
-App installers built before (--app) are listed in the feed as well.
+App installers built before (release/build_app.py, --app) are listed in the feed as well, and
+in latest.yml and latest-linux.yml for the app before 1.0, which was made with Electron.
 
 Archives have no top-level folder: the installer unpacks them into
 versions/<version>/. A VERSION file is added at the root.
 """
 import argparse
+import base64
 import gzip
 import hashlib
 import io
@@ -119,6 +121,13 @@ def entry(path, url):
     return {'file': path.name, 'url': f'{url}/{path.name}', 'sha512': digest, 'size': path.stat().st_size}
 
 
+def electron_feed(version, path):
+    """What electron-updater of the app before 1.0 reads: that app becomes this one by itself."""
+    digest = base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
+    return (f'version: {version}\nfiles:\n  - url: {path.name}\n    sha512: {digest}\n    size: {path.stat().st_size}\n'
+            f'path: {path.name}\nsha512: {digest}\n')
+
+
 def app_platform(path):
     if path.suffix == '.exe':
         return 'windows'
@@ -156,28 +165,27 @@ def build(version, out, base_url=DEFAULT_BASE_URL, apps=(), files=None):
     }
     for app in apps:
         app = out / Path(app).name
-        feed['app'][app_platform(app)] = entry(app, url)
+        system = app_platform(app)
+        feed['app'][system] = entry(app, url)
+        (out / ('latest.yml' if system == 'windows' else 'latest-linux.yml')).write_bytes(electron_feed(version, app).encode())
     data = (json.dumps(feed, indent=2) + '\n').encode()
     for name in ('feed.json', 'latest.json'):
         (out / name).write_bytes(data)
     return feed
 
 
-def stage(version, folder):
-    """The engine as plain files with the client of this machine (the app bundles it as resources/engine)."""
+def carried(version, archive):
+    """Writes the engine that the app of this system carries: with the client of this machine only."""
     client = CLIENTS['windows'] if sys.platform == 'win32' else (f'client/dist/skillarium-{platform.machine()}',)
-    for name, mode, data in sorted(engine_files() + clients(client) + [('VERSION', 0o644, (version + '\n').encode())]):
-        target = folder / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(data)
-        target.chmod(mode)
+    files = sorted(engine_files() + clients(client) + [('VERSION', 0o644, (version + '\n').encode())])
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    (build_zip if sys.platform == 'win32' else build_tar)(files, archive)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--version', required=True, help='Release version without the leading v, e.g. 1.2.0')
-    parser.add_argument('--out', type=Path)
-    parser.add_argument('--stage', type=Path, help='Write the engine files into this folder instead (app bundle)')
+    parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--base-url', default=DEFAULT_BASE_URL,
                         help='Download prefix; the tag folder v<version> is appended')
     parser.add_argument('--app', action='append', default=[], type=Path,
@@ -188,12 +196,6 @@ def main():
     package = json.loads((ROOT / 'app' / 'package.json').read_text(encoding='utf-8'))
     if package['version'] != args.version:
         parser.error(f'app/package.json has version {package["version"]}, not {args.version}')
-    if args.stage:
-        stage(args.version, args.stage)
-        print(f'Engine {args.version} staged in {args.stage}')
-        return 0
-    if not args.out:
-        parser.error('--out or --stage is required')
     feed = build(args.version, args.out, args.base_url, args.app)
     print(f'Skillarium {args.version}: library formats {feed["format"]["min"]}-{feed["format"]["max"]}')
     for item in list(feed['engine'].values()) + list(feed['app'].values()):

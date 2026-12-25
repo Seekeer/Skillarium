@@ -1,7 +1,7 @@
 # Skillarium
 
 Репозиторий движка: клиент (`client/`, Rust), сервер (`server/`,
-Python), приложение (`app/`, Electron и React на TypeScript), шаблон библиотеки
+Python), приложение (`app/`, Tauri и React), шаблон библиотеки
 (`templates/library/`) и сборка выпусков (`release/`). Загрузочные скрипты
 выпуска и запуск клиента — `scripts/skillarium.*`, установка сервера —
 `server/setup.*`, переход библиотеки — `release/migrate_library.py` и
@@ -36,12 +36,18 @@ reset/clean: сравни с эталоном и перенеси нужное.
 Вся логика клиента — в `client/src`, один раз для Windows и Linux; `client/build.py`
 собирает её в одну программу в `client/dist` (в Git не хранится, в выпуск кладёт
 `release/build_engine.py`): `skillarium.exe`, на Linux статические `skillarium-x86_64` и
-`skillarium-aarch64`. Команда, расписания и приложение (`app/main/client.ts`) запускают
-именно её. Вызовы Windows API и libc — только в `os_windows.rs` и `os_unix.rs`, с тем же
+`skillarium-aarch64`. Её запускают команда и расписания; приложение вызывает тот же код
+внутри себя (`client/src/app.rs`). Поэтому команда не завершает процесс и не меняет его
+окружение, а ввод берёт через `Output::input`. Вызовы Windows API и libc — только в `os_windows.rs` и `os_unix.rs`, с тем же
 набором функций. Ошибка для человека — `fail!`, без паники: `panic = "abort"` не даёт
 убрать за собой. На компьютере пользователя нельзя рассчитывать ни на что, кроме
 Git: ни Python, ни curl, ни jq, ни flock. Решения и измерения —
 [.scratch/rust-client/plan.md](.scratch/rust-client/plan.md).
+
+Приложение — окно (`app/renderer`) и программа (`app/src-tauri`): каждое действие окна — команда
+клиента, своей логики над файлами и Git у приложения нет. Папку установки, замену приложения
+до 1.0 и его `latest*.yml` не меняй: по ним обновляются уже установленные приложения. Решения —
+[.scratch/tauri-app/plan.md](.scratch/tauri-app/plan.md).
 
 `install.*`, `projects.*`, `scripts/setup-client.*`, `scripts/*.vbs` и
 `scripts/skillarium.*` — пути, по которым движок вызывают задачи Планировщика,

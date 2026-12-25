@@ -70,7 +70,7 @@ impl<T> At<T> for io::Result<T> {
 
 // --- Messages ------------------------------------------------------------------
 
-/// Where the client writes: the terminal for the command, a list for the app.
+/// What the client talks to: the terminal for the command, a list for the app.
 pub trait Output {
     fn out(&self, line: &str);
     fn err(&self, line: &str);
@@ -78,6 +78,11 @@ pub trait Output {
 
     fn warn(&self, message: &str) {
         self.err(&format!("WARNING: {message}"));
+    }
+
+    /// What does not belong on a command line, where other programs see it: standard input.
+    fn input(&self) -> Result<String> {
+        io::read_to_string(io::stdin()).at("-")
     }
 }
 
@@ -113,6 +118,7 @@ impl Output for Silent {
 /// Collects the messages and the JSON answer of one call of the app.
 #[derive(Default)]
 pub struct Collected {
+    pub given: String,
     pub messages: RefCell<Vec<String>>,
     pub value: RefCell<Value>,
 }
@@ -129,6 +135,10 @@ impl Output for Collected {
 
     fn json(&self, value: Value) {
         *self.value.borrow_mut() = value;
+    }
+
+    fn input(&self) -> Result<String> {
+        Ok(self.given.clone())
     }
 }
 
@@ -206,9 +216,35 @@ fn find_program(name: &str) -> Result<String> {
         .ok_or_else(|| Failure::new(format!("{name} is not installed or not in PATH.")))
 }
 
+/// What a program of the system gets instead of the environment of an AppImage, which puts its
+/// own folders in front of LD_LIBRARY_PATH, PATH, PERLLIB and others: Git would load libraries
+/// of another system. None: the variable was not there before.
+#[cfg_attr(windows, allow(dead_code))]
+fn without_folder(folder: &str, variables: impl Iterator<Item = (String, String)>) -> Vec<(String, Option<String>)> {
+    variables
+        .filter(|(_, value)| value.split(':').any(|part| part.starts_with(folder)))
+        .map(|(name, value)| {
+            let rest: Vec<&str> = value.split(':').filter(|part| !part.is_empty() && !part.starts_with(folder)).collect();
+            (name, Some(rest.join(":")).filter(|rest| !rest.is_empty()))
+        })
+        .collect()
+}
+
 /// Runs a program without a console window; a program that cannot start is a Failure.
 pub fn run(file: &str, args: &[&str], environment: &[(&str, &str)], input: &[u8]) -> Result<RunResult> {
     let mut command = Command::new(find_program(file)?);
+    #[cfg(unix)]
+    if let Some(image) = variable("APPDIR") {
+        let text = |value: std::ffi::OsString| value.to_string_lossy().into_owned();
+        for (name, value) in without_folder(&image, env::vars_os().map(|(name, value)| (text(name), text(value)))) {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        // The image is also the current folder; a program that stays would keep it mounted.
+        command.current_dir("/");
+    }
     command.args(args).envs(environment.iter().copied());
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
@@ -586,6 +622,17 @@ mod tests {
         assert_eq!(format_time(951_782_400), "2000-02-29T00:00:00");
         assert_eq!(format_time(1_798_761_599), "2026-12-31T23:59:59");
         assert_eq!(format_time(4_107_542_400), "2100-03-01T00:00:00");
+    }
+
+    #[test]
+    fn programs_of_the_system_do_not_see_an_appimage() {
+        let given = [
+            ("PATH", "/tmp/.mount_x/usr/bin/:/tmp/.mount_x/bin/:/usr/bin:/bin"), ("LD_LIBRARY_PATH", "/tmp/.mount_x/usr/lib/:/tmp/.mount_x/lib/:"),
+            ("PYTHONHOME", "/tmp/.mount_x/usr/"), ("APPDIR", "/tmp/.mount_x"), ("HOME", "/home/me"), ("EMPTY", ""),
+        ];
+        let changed = without_folder("/tmp/.mount_x", given.into_iter().map(|(name, value)| (name.into(), value.into())));
+        let changed: Vec<_> = changed.iter().map(|(name, value)| (name.as_str(), value.as_deref())).collect();
+        assert_eq!(changed, [("PATH", Some("/usr/bin:/bin")), ("LD_LIBRARY_PATH", None), ("PYTHONHOME", None), ("APPDIR", None)]);
     }
 
     #[test]

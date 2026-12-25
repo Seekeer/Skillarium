@@ -1,86 +1,13 @@
-// UI checks of the "Projects" section: the real Electron app and the built client work on a
-// temporary library, projects and profile.
-import { test, expect, _electron as electron } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
+// UI checks of the "Projects" section: the real app works on a temporary library, projects and
+// profile. Windows only: Playwright cannot drive WebKitGTK (packaged.spec.mjs runs there too).
+import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { OTHER, SHARED, git, linksTo, makeFixture, repo } from './fixture.mjs';
+import { appDir, open, quit, remove } from './window.mjs';
 
-const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const repo = path.resolve(appDir, '..');
-const windows = process.platform === 'win32';
-const client = path.join(repo, 'client', 'dist', windows ? 'skillarium.exe' : `skillarium-${os.machine()}`);
+const program = path.join(appDir, 'src-tauri', 'target', 'release', 'Skillarium.exe');
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
-const SHARED = 'shared-skill';
-const OTHER = 'other-skill';
-
-function run(file, args, env, cwd) {
-  return execFileSync(file, args, { env, cwd, encoding: 'utf8', windowsHide: true }).trim();
-}
-
-function git(cwd, env, ...args) {
-  return run('git', ['-C', cwd, ...args], env);
-}
-
-function makeFixture() {
-  const base = fs.realpathSync.native(os.tmpdir());
-  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(base, 'agent skills app ')));
-  const home = path.join(root, 'user home');
-  fs.mkdirSync(home);
-  const env = {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    APPDATA: path.join(home, 'AppData', 'Roaming'),
-    LOCALAPPDATA: path.join(home, 'AppData', 'Local'),
-    XDG_STATE_HOME: path.join(home, '.local', 'state'),
-    XDG_CACHE_HOME: path.join(home, '.cache'),
-    XDG_CONFIG_HOME: path.join(home, '.config'),
-    GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
-    GIT_CONFIG_NOSYSTEM: '1',
-    // Sync and Install modes change a scheduled task of this name: never the user's own.
-    SKILLARIUM_TASK_NAME: `Skillarium-Test-${path.basename(root).replace(/\W/g, '')}`,
-    SKILLARIUM_UPDATE_TASK: `Skillarium-Test-${path.basename(root).replace(/\W/g, '')}-Update`,
-    GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.invalid',
-    GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.invalid',
-  };
-  // Electron does not start without the folders every Windows profile has.
-  if (windows) for (const folder of [env.APPDATA, env.LOCALAPPDATA]) fs.mkdirSync(folder, { recursive: true });
-  const remote = path.join(root, 'library.git');
-  git(root, env, 'init', '--bare', '--initial-branch=main', remote);
-  const seed = path.join(root, 'seed');
-  fs.mkdirSync(seed);
-  git(seed, env, 'init', '-b', 'main');
-  for (const relative of ['agent-skills.json', '.gitattributes']) {
-    fs.copyFileSync(path.join(repo, 'templates', 'library', relative), path.join(seed, relative));
-  }
-  const registry = { version: 2, skills: {} };
-  for (const name of [SHARED, OTHER]) {
-    fs.mkdirSync(path.join(seed, 'skills', name), { recursive: true });
-    fs.writeFileSync(path.join(seed, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: Test\n---\nBody\n`);
-    registry.skills[name] = { source: { kind: 'local' } };
-  }
-  fs.writeFileSync(path.join(seed, 'sources.json'), `${JSON.stringify(registry, null, 2)}\n`);
-  git(seed, env, 'add', '-A');
-  git(seed, env, 'commit', '-m', 'Library');
-  git(seed, env, 'remote', 'add', 'origin', remote);
-  git(seed, env, 'push', '-u', 'origin', 'main');
-  const library = path.join(root, 'library with spaces');
-  git(root, env, 'clone', remote, library);
-  // The first background run installs the default global links.
-  run(client, ['legacy-install', '--library', library, '--link-only'], env, library);
-  const project = (name) => {
-    const folder = path.join(root, name);
-    fs.mkdirSync(folder);
-    git(folder, env, 'init', '-b', 'main');
-    fs.writeFileSync(path.join(folder, 'README.md'), 'project\n');
-    git(folder, env, 'add', '-A');
-    git(folder, env, 'commit', '-m', 'Initial project');
-    return folder;
-  };
-  return { root, home, env, seed, library, alpha: project('project alpha'), beta: project('project beta') };
-}
 
 // Another library: a bare remote under remotes/<owner>/<name>.git, so its origin names
 // "owner/name" like a hosted one, and a clone next to the first library.
@@ -109,9 +36,7 @@ function makeLibrary(fixture, owner, name, skills) {
   return { path: clone, url: remote, seed };
 }
 
-const configPath = (fixture) => (windows
-  ? path.join(fixture.env.APPDATA, 'Skillarium', 'config.json')
-  : path.join(fixture.env.XDG_CONFIG_HOME, 'skillarium', 'config.json'));
+const configPath = (fixture) => path.join(fixture.env.APPDATA, 'Skillarium', 'config.json');
 
 function writeConfig(fixture, libraries) {
   fs.mkdirSync(path.dirname(configPath(fixture)), { recursive: true });
@@ -127,34 +52,17 @@ function writeSyncStatus(fixture, library, value) {
 }
 
 // The app with the connected libraries of the configuration, no folder chosen for it.
-async function launchConnected(fixture) {
+function launchConnected(fixture) {
   const env = { ...fixture.env };
   delete env.AGENT_SKILLS_LIBRARY;
   delete env.SKILLARIUM_LIBRARY;
-  const app = await electron.launch({ args: [appDir], env });
-  return { app, page: await app.firstWindow() };
+  return open(program, env);
 }
 
-function linksTo(link, target) {
-  try {
-    return fs.lstatSync(link).isSymbolicLink() && fs.realpathSync.native(link) === fs.realpathSync.native(target);
-  } catch {
-    return false;
-  }
-}
-
-async function launch(fixture) {
-  const app = await electron.launch({ args: [appDir], env: { ...fixture.env, AGENT_SKILLS_LIBRARY: fixture.library } });
-  const page = await app.firstWindow();
-  return { app, page };
-}
+const launch = (fixture) => open(program, { ...fixture.env, AGENT_SKILLS_LIBRARY: fixture.library });
 
 // The native folder picker is replaced by a fixed answer; everything after it is real.
-async function answerFolderPicker(app, folder) {
-  await app.evaluate(({ dialog }, picked) => {
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
-  }, folder);
-}
+const answerFolderPicker = (page, folder) => page.evaluate((picked) => { window.skills.pickFolder = async () => picked; }, folder);
 
 const row = (page, name) => page.locator('tbody tr', { has: page.getByText(name, { exact: true }) });
 
@@ -163,9 +71,9 @@ let session;
 
 test.beforeEach(() => { fixture = makeFixture(); });
 test.afterEach(async () => {
-  await session?.app.close();
+  await session?.close();
   session = null;
-  fs.rmSync(fixture.root, { recursive: true, force: true });
+  await remove(fixture.root);
 });
 
 test('sorts matrix columns by clicking and using the keyboard', async () => {
@@ -207,12 +115,12 @@ test('shows whether a skill starts by itself or only by its /name', async () => 
 
 test('connects a skill, asks on the last disconnect and shows global access separately', async () => {
   session = await launch(fixture);
-  const { app, page } = session;
+  const { page } = session;
   const sharedGlobal = page.getByRole('switch', { name: `Глобальный доступ: ${SHARED}` });
   await expect(sharedGlobal).toHaveAttribute('aria-checked', 'true');
   await expect(row(page, SHARED).getByText('По умолчанию')).toBeVisible();
 
-  await answerFolderPicker(app, fixture.alpha);
+  await answerFolderPicker(page, fixture.alpha);
   await page.getByRole('button', { name: 'Добавить проект' }).first().click();
   const cell = page.getByRole('button', { name: new RegExp(`^${SHARED} в project alpha:`) });
   await expect(cell).toHaveAttribute('aria-pressed', 'false');
@@ -359,9 +267,9 @@ test('explains unapplied connections and unavailable projects', async () => {
   fs.mkdirSync(foreign, { recursive: true });
   fs.writeFileSync(path.join(foreign, 'SKILL.md'), 'foreign\n');
   session = await launch(fixture);
-  const { app, page } = session;
+  const { page } = session;
 
-  await answerFolderPicker(app, fixture.beta);
+  await answerFolderPicker(page, fixture.beta);
   await page.getByRole('button', { name: 'Добавить проект' }).first().click();
   const cell = page.getByRole('button', { name: new RegExp(`^${OTHER} в project beta:`) });
   await cell.click();
@@ -372,7 +280,7 @@ test('explains unapplied connections and unavailable projects', async () => {
   expect(fs.readFileSync(path.join(foreign, 'SKILL.md'), 'utf8')).toBe('foreign\n');
   await expect(page.getByRole('switch', { name: `Глобальный доступ: ${OTHER}` })).toHaveAttribute('aria-checked', 'true');
 
-  await answerFolderPicker(app, fixture.alpha);
+  await answerFolderPicker(page, fixture.alpha);
   await page.getByRole('button', { name: 'Добавить проект' }).first().click();
   const alphaCell = page.getByRole('button', { name: new RegExp(`^${SHARED} в project alpha:`) });
   await alphaCell.click();
@@ -420,6 +328,26 @@ test('switches the update policy of an external skill and shows it as pending un
   expect(git(fixture.library, fixture.env, 'log', '-1', '--format=%s')).toBe(`Set ${OTHER} update policy to confirm`);
 });
 
+test('a command that runs when the window is closed comes to its end', async () => {
+  session = await launch(fixture);
+  const { page, pid, gone } = session;
+  const link = path.join(fixture.home, '.claude', 'skills', SHARED);
+  const access = page.getByRole('switch', { name: `Глобальный доступ: ${SHARED}` });
+  await expect(access).toHaveAttribute('aria-checked', 'true');
+  // The command waits for the lock of another run: an exclusive open, UV_FS_O_EXLOCK of libuv.
+  const lock = fs.openSync(path.join(fixture.env.LOCALAPPDATA, 'agent-skills', 'bindings.lock'), fs.constants.O_RDWR | fs.constants.O_CREAT | 0x10000000);
+  await access.click();
+  await expect(access).toBeDisabled();
+  let ended = false;
+  void gone.then(() => { ended = true; });
+  quit(pid);
+  await new Promise((resolve) => { setTimeout(resolve, 2000); });
+  expect([ended, fs.existsSync(link)]).toEqual([false, true]);
+  fs.closeSync(lock);
+  await gone;
+  expect(fs.existsSync(link)).toBe(false);
+});
+
 test('a library of a newer format is shown as read-only with an update check', async () => {
   const config = path.join(fixture.library, 'agent-skills.json');
   const data = JSON.parse(fs.readFileSync(config, 'utf8'));
@@ -434,7 +362,7 @@ test('a library of a newer format is shown as read-only with an update check', a
 
 test('settings show versions and follow the app update to a restart', async () => {
   session = await launch(fixture);
-  const { app, page } = session;
+  const { page } = session;
   const opener = page.getByRole('button', { name: 'Настройки' });
   const dialog = page.getByRole('dialog', { name: 'Настройки' });
   // Keyboard: focus starts inside, Tab cannot leave the dialog, Escape returns to the opener.
@@ -459,10 +387,8 @@ test('settings show versions and follow the app update to a restart', async () =
   await expect(summary).toContainText('сборка для разработки');
   const check = dialog.getByRole('button', { name: 'Проверить обновления' });
   await expect(check).toBeDisabled();
-  // The packaged updater's events reach the window through the same channel.
-  const push = (state) => app.evaluate(({ BrowserWindow }, value) => {
-    BrowserWindow.getAllWindows()[0].webContents.send('update', value);
-  }, state);
+  // The events of an installed app reach the window through the same channel.
+  const push = (payload) => page.evaluate((value) => window.__TAURI_INTERNALS__.invoke('plugin:event|emit', { event: 'update', payload: value }), payload);
   await push({ state: 'current', version: '0.1.2', checkedAt: '2026-11-07T10:15:00.000Z' });
   await expect(summary).toHaveText('Установлена последняя версия.');
   await expect(dialog).toContainText('Последняя проверка:');
@@ -488,12 +414,8 @@ test('settings show versions and follow the app update to a restart', async () =
 });
 
 test('first run offers to connect a library and reports a failed connection', async () => {
-  const env = { ...fixture.env };
-  delete env.AGENT_SKILLS_LIBRARY;
-  delete env.SKILLARIUM_LIBRARY;
-  const app = await electron.launch({ args: [appDir], env });
-  session = { app };
-  const page = await app.firstWindow();
+  session = await launchConnected(fixture);
+  const { page } = session;
   const form = page.getByRole('form', { name: 'Подключить библиотеку' });
   await expect(form).toBeVisible();
   await expect(form.getByLabel('Папка на этом компьютере')).toHaveValue(path.join(fixture.home, 'Skillarium', 'library'));
@@ -505,7 +427,7 @@ test('first run offers to connect a library and reports a failed connection', as
   await expect(page.getByRole('alert')).not.toContainText('FullyQualifiedErrorId');
   expect(fs.existsSync(path.join(fixture.home, 'Skillarium', 'library'))).toBe(false);
   // An existing clone can still be chosen instead.
-  await answerFolderPicker(app, fixture.library);
+  await answerFolderPicker(page, fixture.library);
   await page.getByRole('button', { name: 'У меня уже есть клон — выбрать папку' }).click();
   await expect(page.getByRole('switch', { name: `Глобальный доступ: ${SHARED}` })).toBeVisible();
 });
@@ -517,7 +439,7 @@ test('several libraries: library list, column and filter, a shadowed copy, its p
   writeSyncStatus(fixture, fixture.library, { time: '2026-11-08T09:00:00Z', ok: true, error: null });
   writeSyncStatus(fixture, team.path, { time: '2026-11-08T09:05:00Z', ok: false, error: 'fetch failed: host unreachable' });
   session = await launchConnected(fixture);
-  const { app, page } = session;
+  const { page } = session;
 
   const list = page.getByRole('region', { name: 'Библиотеки' });
   const personalItem = list.getByRole('listitem', { name: 'Библиотека personal' });
@@ -545,7 +467,7 @@ test('several libraries: library list, column and filter, a shadowed copy, its p
   await expect(page.locator('tbody tr')).toHaveCount(4);
 
   // A project may take the shadowed copy: its list names the library, its links point into it.
-  await answerFolderPicker(app, fixture.alpha);
+  await answerFolderPicker(page, fixture.alpha);
   await page.getByRole('button', { name: 'Добавить проект' }).first().click();
   const teamCell = page.getByRole('button', { name: new RegExp(`^${SHARED} \\(team\\) в project alpha:`) });
   await teamCell.click();
@@ -577,7 +499,7 @@ test('connects another library and disconnects one with unpublished changes only
   const team = makeLibrary(fixture, 'org', 'team', [SHARED, 'team-skill']);
   writeConfig(fixture, [{ name: 'personal', path: fixture.library, url: '' }]);
   session = await launchConnected(fixture);
-  const { app, page } = session;
+  const { page } = session;
   const list = page.getByRole('region', { name: 'Библиотеки' });
   await expect(list.getByRole('listitem')).toHaveCount(1);
   // Even the only library can be disconnected (the app then offers to connect one).
@@ -585,12 +507,12 @@ test('connects another library and disconnects one with unpublished changes only
 
   // The client setup itself needs Gitea (covered by the engine tests): here it is replaced by
   // its result, the configuration with the library appended, and the request is recorded.
-  await app.evaluate(({ ipcMain }) => {
-    ipcMain.removeHandler('connect');
-    ipcMain.handle('connect', async (_event, request) => {
-      globalThis.connectRequests = [...(globalThis.connectRequests || []), request];
-      return { code: 0, messages: ['CONNECTED'] };
-    });
+  await page.evaluate(() => {
+    window.connectRequests = [];
+    window.skills.connect = async (request) => {
+      window.connectRequests.push(request);
+      return { code: 0, json: null, messages: ['CONNECTED'] };
+    };
   });
   await list.getByRole('button', { name: 'Подключить библиотеку' }).click();
   const dialog = page.getByRole('dialog', { name: 'Подключить ещё одну библиотеку' });
@@ -604,7 +526,7 @@ test('connects another library and disconnects one with unpublished changes only
   await expect(dialog).toHaveCount(0);
   await expect(list.getByRole('listitem', { name: 'Библиотека team' })).toBeVisible();
   await expect(page.locator('tbody tr', { hasText: 'перекрыт personal' })).toHaveCount(1);
-  const requests = await app.evaluate(() => globalThis.connectRequests);
+  const requests = await page.evaluate(() => window.connectRequests);
   expect(requests).toEqual([{ url: 'https://gitea.example.org/org/team.git', token: 'test-token', folder: '', name: 'team' }]);
 
   // A local commit not yet published: the engine refuses and says why.

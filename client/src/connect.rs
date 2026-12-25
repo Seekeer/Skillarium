@@ -1,6 +1,5 @@
 //! Connects this machine to a library: `skillarium client` and the app's first-run screen.
 //! Repeating it with the URL of a connected library only repairs that connection.
-use std::io::Read;
 use std::process::{Command, Stdio};
 
 use serde_json::Value;
@@ -14,8 +13,10 @@ use crate::http::{Request, request};
 use crate::installer::{Mode, run_installer};
 use crate::library::is_plain_name;
 use crate::schedule::install_updates;
+#[cfg(windows)]
+use crate::system::At;
 use crate::system::{
-    At, Output, Result, WINDOWS, canonical_path, create_folder, exists, home_dir, is_file, is_folder, join, names_in, parent, read_text, resolve,
+    Output, Result, WINDOWS, canonical_path, create_folder, exists, home_dir, is_file, is_folder, join, names_in, parent, read_text, resolve,
     same_path, variable,
 };
 use crate::terminal::read_secret;
@@ -66,15 +67,14 @@ impl Address {
 }
 
 fn read_token(options: &ConnectOptions, output: &dyn Output) -> Result<String> {
-    let mut token = String::new();
-    match options.token_file {
+    let token = match options.token_file {
         "" => {
             output.out("Gitea access token for the library (read:user, write:repository); it goes to the Git credential helper.");
-            token = read_secret("Token: ")?;
+            read_secret("Token: ")?
         }
-        "-" => drop(std::io::stdin().read_to_string(&mut token).at("-")?),
-        file => token = read_text(file)?,
-    }
+        "-" => output.input()?,
+        file => read_text(file)?,
+    };
     let token = token.trim();
     if token.is_empty() {
         fail!("No token given.");
