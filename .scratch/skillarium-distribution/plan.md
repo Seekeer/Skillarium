@@ -53,7 +53,7 @@ skillarium (GitHub)                     agent-skills (Gitea, библиотек�
     server/ (manage, policy, hosting…)    .gitea/workflows/policy.yml
     skills/ (системные скиллы)            README.md (команды подключения)
     templates/library/
-  app/ (Electron)
+  app/ (Tauri; до 1.0 — Electron)
   tests/
   .github/workflows/ (tests, release)
 ```

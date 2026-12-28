@@ -16,6 +16,11 @@ import '@fontsource/jetbrains-mono/cyrillic-500.css';
 import '@fontsource/jetbrains-mono/latin-500.css';
 import './styles.css';
 
+// The menu of a web page (back, reload, save as) has no place in an app; fields keep theirs.
+window.addEventListener('contextmenu', (event) => {
+  if (!(event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement)) event.preventDefault();
+});
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

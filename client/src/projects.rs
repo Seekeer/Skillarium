@@ -75,7 +75,7 @@ pub fn run_projects(output: &dyn Output, given: &str, args: &[String]) -> Result
         "bind" => bindings.bind(first, second, third),
         "unbind" => bindings.unbind(first, second, third),
         "global" => bindings.set_global(first, second),
-        "resolve" => resolve_conflicts(output, &repo, &read_resolution(first)?, &mut bindings),
+        "resolve" => resolve_conflicts(output, &repo, &read_resolution(output, first)?, &mut bindings),
         "order" => bindings.order(rest),
         "prefer" => bindings.prefer(first, second),
         _ => bindings.disconnect(first, second),

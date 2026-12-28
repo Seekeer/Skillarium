@@ -1,12 +1,11 @@
 name: Release
 
 # A tag v<version> (matching app/package.json) publishes, after the full test
-# suite: the app installers (NSIS for Windows, AppImage for Linux) with their
-# electron-updater files, the engine archives with the clients built on their systems, the
-# bootstrap scripts skillarium.sh / skillarium.ps1 and the feed read by
-# `skillarium self-update` (feed.json, and latest.json for the clients before 0.9.0; see
-# release/build_engine.py). A version with a suffix (1.2.0-beta.1) is a pre-release: the
-# beta channel.
+# suite: the app installers (NSIS for Windows, AppImage for Linux), the engine archives with
+# the clients built on their systems, the bootstrap scripts skillarium.sh / skillarium.ps1 and
+# the feed read by the app and `skillarium self-update` (feed.json; latest.json for the clients
+# before 0.9.0, latest*.yml for the app before 1.0; see release/build_engine.py). A version
+# with a suffix (1.2.0-beta.1) is a pre-release: the beta channel.
 on:
   push:
     tags: ['v*']
@@ -79,10 +78,9 @@ jobs:
     needs: [resolve, tests, client]
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        # The oldest Ubuntu with WebKitGTK 4.1: an AppImage needs the glibc it was built with.
+        os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
-    env:
-      RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -100,25 +98,20 @@ jobs:
           path: client/dist
           pattern: client-*
           merge-multiple: true
-      - name: Bundle the engine of this release into the app
-        shell: bash
+      - name: WebKitGTK
+        if: runner.os == 'Linux'
         run: |
-          python release/build_engine.py --version "${RELEASE_TAG#v}" --stage app/build/engine
-      - name: Build the installer
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev librsvg2-dev patchelf
+      - run: npm ci
         working-directory: app
-        run: |
-          npm ci
-          npm run dist
+      - name: Build the installer with the engine of this release
+        run: python release/build_app.py
       - uses: actions/upload-artifact@v7
         with:
           name: app-${{ runner.os }}
           if-no-files-found: error
-          path: |
-            app/dist-app/*.exe
-            app/dist-app/*.AppImage
-            app/dist-app/*.yml
-            !app/dist-app/builder-debug.yml
-            app/dist-app/*.blockmap
+          path: app/dist-app/*
 
   publish:
     needs: [resolve, client, app]
@@ -162,4 +155,3 @@ jobs:
             dist/Skillarium-Setup-*.exe
             dist/Skillarium-*.AppImage
             dist/*.yml
-            dist/*.blockmap

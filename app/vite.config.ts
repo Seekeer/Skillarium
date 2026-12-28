@@ -5,5 +5,5 @@ export default defineConfig({
   root: 'renderer',
   base: './',
   plugins: [react()],
-  build: { outDir: '../dist/renderer', emptyOutDir: true },
+  build: { outDir: '../dist', emptyOutDir: true },
 });

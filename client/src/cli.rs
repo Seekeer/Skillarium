@@ -6,7 +6,7 @@ use std::process::Command;
 use crate::add::{ADD_USAGE, add};
 use crate::config::resolve_library;
 use crate::connect::{ConnectOptions, connect};
-use crate::engine::{deploy_bundled_engine, engine_home, install, installed_engine, rollback, self_update, show_engine_status, version_of};
+use crate::engine::{engine_home, install, installed_engine, rollback, self_update, show_engine_status, version_of};
 use crate::fail;
 use crate::installer::{Mode, library_lock, run_installer};
 use crate::options::{parse_options, split_library};
@@ -253,8 +253,6 @@ pub fn run_command(output: &dyn Output, engine: &str, args: &[String]) -> Result
         // The files schedules and older apps call; they work with the engine they belong to.
         "legacy-install" => return run_legacy_installer(output, engine, rest),
         "legacy-client" => return run_client(output, || Ok(engine.to_string()), rest),
-        // The app starts the engine it carries with this.
-        "deploy-bundled" => deploy_bundled_engine(output, engine, &engine_home())?,
         _ if command == "help" || is_help(&args[0]) => output.out(&usage()),
         _ => {
             output.err(&usage());

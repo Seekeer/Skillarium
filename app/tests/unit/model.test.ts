@@ -4,7 +4,7 @@ import test from 'node:test';
 import {
   INVOCATION, buildMatrix, cellOf, filterRows, moveLibrary, problems, sortRows, syncCaption, type Project, type Row, type Sort,
 } from '../../renderer/src/model.ts';
-import type { Status } from '../../shared/api.ts';
+import type { Status } from '../../renderer/src/api.ts';
 
 const global = (enabled = true) => ({ enabled, manual: false, pending: null, links: {} });
 

@@ -2,7 +2,6 @@
 //! settled by a person in the app ("Проекты").
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -116,9 +115,8 @@ pub fn show_conflicts(output: &dyn Output, repo: &str) -> Result<i32> {
 }
 
 /// From a file, or from standard input when it is "-".
-pub fn read_resolution(file: &str) -> Result<ConflictResolution> {
-    let mut text = String::new();
-    if file == "-" { std::io::stdin().read_to_string(&mut text).at(file).map(drop)? } else { text = read_text(file)? }
+pub fn read_resolution(output: &dyn Output, file: &str) -> Result<ConflictResolution> {
+    let text = if file == "-" { output.input()? } else { read_text(file)? };
     serde_json::from_str(&text).map_err(|_| Failure::new("Invalid resolution request."))
 }
 
