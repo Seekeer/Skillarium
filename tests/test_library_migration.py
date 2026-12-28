@@ -14,7 +14,7 @@ import policy  # noqa: E402
 
 class LibraryMigrationTests(unittest.TestCase):
     def setUp(self):
-        self.lib = Library(self)
+        self.lib = Library(self, legacy=True)
         self.lib.register()
         self.work = self.lib.clone('admin', 'admin-laptop')
         # Old workflows of the library and a file of its own.

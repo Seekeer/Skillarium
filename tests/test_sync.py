@@ -1,7 +1,4 @@
-"""Native Linux client through install.sh: publication via pull requests.
-
-Requires Bash, jq, flock and curl (Linux); skipped elsewhere.
-"""
+"""The client on Linux through install.sh: publication via pull requests."""
 import json
 import os
 import shutil
@@ -11,7 +8,7 @@ import unittest
 from fixture import HAS_BASH_CLIENT, Library
 
 
-@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux client tools (bash, jq, flock, curl) unavailable')
+@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux only')
 class LinuxClientTests(unittest.TestCase):
     def setUp(self):
         self.lib = Library(self)
@@ -102,10 +99,10 @@ class LinuxClientTests(unittest.TestCase):
         self.assertNotIn('secret.private', lib.git(lib.remote, 'ls-tree', '-r', '--name-only', 'main'))
         self.assertEqual(private.read_text(), 'local only')
         head = lib.main()
-        code = self.client / 'scripts/client.sh'
-        code.write_text(code.read_text() + '\n# local developer change\n')
-        self.assertIn('Unrelated local changes preserved: scripts/client.sh', lib.sync(self.client, expected=1))
-        lib.git(self.client, 'checkout', '--', 'scripts/client.sh')
+        readme = self.client / 'README.md'
+        readme.write_text(readme.read_text(encoding='utf-8') + '\nLocal note\n', encoding='utf-8')
+        self.assertIn('Unrelated local changes preserved: README.md', lib.sync(self.client, expected=1))
+        lib.git(self.client, 'checkout', '--', 'README.md')
         self.edit('Staged edit')
         lib.git(self.client, 'add', 'skills')
         self.assertIn('Staged changes preserved', lib.sync(self.client, expected=1))
@@ -247,7 +244,7 @@ class LinuxClientTests(unittest.TestCase):
 
     def update_status(self):
         env = dict(self.lib.env, HOME=str(self.lib.home), XDG_CACHE_HOME=str(self.lib.home / '.cache'))
-        result = subprocess.run(['bash', str(self.client / 'projects.sh'), 'status'], env=env, capture_output=True,
+        result = subprocess.run(['bash', str(self.lib.engine / 'projects.sh'), '--library', str(self.client), 'status'], env=env, capture_output=True,
                                 text=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stderr)
         line = [item for item in result.stdout.splitlines() if item.startswith('{')][-1]
@@ -419,7 +416,8 @@ class LinuxClientTests(unittest.TestCase):
         lib.upstream.rename(lib.root / 'source-offline')
         shims = lib.root / 'disabled-tools'
         shims.mkdir()
-        for name in ['tar', 'python', 'python3', 'wget']:
+        # Nor does it need the tools of the clients before it.
+        for name in ['tar', 'python', 'python3', 'wget', 'jq', 'flock', 'curl']:
             tool = shims / name
             tool.write_text('#!/bin/sh\necho External tool invoked >&2\nexit 98\n')
             tool.chmod(0o755)

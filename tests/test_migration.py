@@ -1,4 +1,5 @@
 """Migration to the unified repository: histories, server switch-over, clients."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,11 +11,13 @@ import unittest
 from unittest import mock
 
 from fixture import HAS_BASH_CLIENT, Library, POWERSHELL, ROOT
+import old_engine
 
 sys.path.insert(0, str(ROOT / 'server'))
 import absorb_updater  # noqa: E402
 
-CLIENT = absorb_updater.CLIENT_FILES
+# The files a library carried before the client moved to TypeScript, from the last such engine.
+CLIENT = {name: data for name, _, data in old_engine.files() if name in absorb_updater.CLIENT_FILES}
 
 
 class AbsorbTests(unittest.TestCase):
@@ -33,9 +36,9 @@ class AbsorbTests(unittest.TestCase):
         for relative in CLIENT:
             for target in (self.library / relative, self.updater / 'client' / relative):
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(ROOT / relative, target)
+                target.write_bytes(CLIENT[relative])
         manifest = dict(version=1, generator='agent-skills-updater/client', files={
-            relative: __import__('hashlib').sha256(absorb_updater.canonical((ROOT / relative).read_bytes())).hexdigest()
+            relative: hashlib.sha256(CLIENT[relative]).hexdigest()
             for relative in CLIENT})
         (self.library / absorb_updater.MANIFEST).write_text(json.dumps(manifest))
         (self.library / 'sources.json').write_text('{"version": 2, "skills": {}}\n')
@@ -145,8 +148,6 @@ class ServerSwitchTests(unittest.TestCase):
         (shims / 'systemctl').chmod(0o755)
         self.library = self.root / 'agent skills'
         shutil.copytree(ROOT / 'server', self.library / 'server')
-        (self.library / 'scripts').mkdir()
-        shutil.copy2(ROOT / 'scripts' / 'locate.sh', self.library / 'scripts' / 'locate.sh')
         # A library in the legacy layout: the engine folder is the library.
         shutil.copy2(ROOT / 'templates' / 'library' / 'agent-skills.json', self.library / 'agent-skills.json')
         (self.library / 'sources.json').write_text('{"version": 2, "skills": {}}\n', encoding='utf-8')
@@ -189,7 +190,7 @@ class ClientMigrationTests(unittest.TestCase):
     """Existing clones keep their links; pending automatic commits move to PRs."""
 
     def setUp(self):
-        self.lib = Library(self)
+        self.lib = Library(self, legacy=True)
         self.lib.register()
         self.client = self.lib.clone('old client', 'oldbox')
         # A commit of the previous client that could not be pushed directly.

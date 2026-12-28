@@ -2,10 +2,11 @@ name: Release
 
 # A tag v<version> (matching app/package.json) publishes, after the full test
 # suite: the app installers (NSIS for Windows, AppImage for Linux) with their
-# electron-updater files, the engine archives, the bootstrap scripts
-# skillarium.sh / skillarium.ps1 and the feed (latest.json, feed.json) read by
-# `skillarium self-update`. A version with a suffix (1.2.0-beta.1) is a
-# pre-release: the beta channel.
+# electron-updater files, the engine archives with the clients built on their systems, the
+# bootstrap scripts skillarium.sh / skillarium.ps1 and the feed read by
+# `skillarium self-update` (feed.json, and latest.json for the clients before 0.9.0; see
+# release/build_engine.py). A version with a suffix (1.2.0-beta.1) is a pre-release: the
+# beta channel.
 on:
   push:
     tags: ['v*']
@@ -48,8 +49,34 @@ jobs:
     with:
       ref: ${{ needs.resolve.outputs.sha }}
 
+  client:
+    needs: resolve
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Static programs need the C library of musl
+        if: runner.os == 'Linux'
+        working-directory: client
+        run: |
+          sudo apt-get install -y -q musl-tools
+          rustup target add "$(uname -m)-unknown-linux-musl"
+      - run: python client/build.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: client-${{ matrix.os }}
+          if-no-files-found: error
+          path: client/dist/skillarium*
+
   app:
-    needs: [resolve, tests]
+    needs: [resolve, tests, client]
     strategy:
       matrix:
         os: [windows-latest, ubuntu-latest]
@@ -65,12 +92,18 @@ jobs:
           python-version: '3.12'
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
           cache-dependency-path: app/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          path: client/dist
+          pattern: client-*
+          merge-multiple: true
       - name: Bundle the engine of this release into the app
         shell: bash
-        run: python release/build_engine.py --version "${RELEASE_TAG#v}" --stage app/build/engine
+        run: |
+          python release/build_engine.py --version "${RELEASE_TAG#v}" --stage app/build/engine
       - name: Build the installer
         working-directory: app
         run: |
@@ -88,7 +121,7 @@ jobs:
             app/dist-app/*.blockmap
 
   publish:
-    needs: [resolve, app]
+    needs: [resolve, client, app]
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
@@ -100,6 +133,11 @@ jobs:
         with:
           path: dist
           pattern: app-*
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          path: client/dist
+          pattern: client-*
           merge-multiple: true
       - name: Engine archives, bootstrap scripts and the feed
         run: |
@@ -117,8 +155,8 @@ jobs:
             dist/skillarium-engine-*.tar.gz
             dist/skillarium-engine-*.zip
             dist/*.sha512
-            dist/latest.json
             dist/feed.json
+            dist/latest.json
             dist/skillarium.sh
             dist/skillarium.ps1
             dist/Skillarium-Setup-*.exe

@@ -399,7 +399,9 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(lock.exists())
 
     def test_registry_records_and_policies_survive_client_code_updates(self):
-        lib = self.lib
+        # Only a library of the legacy layout still carries client files and their manifest.
+        self.lib = lib = Library(self, legacy=True)
+        lib.register()
         lib.manage('set-policy', 'first-skill', 'confirm')
         before = lib.registry()
         work = lib.clone('developer', 'devbox')

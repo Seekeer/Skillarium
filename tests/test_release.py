@@ -9,38 +9,44 @@ import tempfile
 import unittest
 import zipfile
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'release'))
-import build_engine  # noqa: E402
+import client
+from client import ROOT
+from fake_releases import build_engine
 
 
 class ReleaseTests(unittest.TestCase):
-    def build(self, out):
-        version = json.loads((ROOT / 'app' / 'package.json').read_text(encoding='utf-8'))['version']
-        subprocess.run([sys.executable, str(ROOT / 'release' / 'build_engine.py'), '--version', version,
-                        '--out', str(out)], check=True, capture_output=True)
-        return version
+    def run_build(self, out, *args, version=None):
+        version = version or json.loads((ROOT / 'app' / 'package.json').read_text(encoding='utf-8'))['version']
+        return version, subprocess.run([sys.executable, str(ROOT / 'release' / 'build_engine.py'), '--version', version,
+                                        '--out', str(out), *args], capture_output=True, text=True, encoding='utf-8')
 
     def test_archives_feed_and_determinism(self):
+        files = [*build_engine.engine_files(), *((name, 0o755, name.encode()) for names in build_engine.CLIENTS.values() for name in names)]
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
-            version = self.build(Path(first))
-            self.build(Path(second))
+            version = '1.2.3'
+            for folder in (first, second):
+                build_engine.build(version, Path(folder), files=files)
             base = f'skillarium-engine-{version}'
             for name in (base + '.tar.gz', base + '.zip'):
                 self.assertEqual((Path(first) / name).read_bytes(), (Path(second) / name).read_bytes(), name)
             with tarfile.open(Path(first) / (base + '.tar.gz')) as archive:
-                names = archive.getnames()
+                linux = archive.getnames()
                 self.assertEqual(archive.extractfile('VERSION').read().decode().strip(), version)
-                self.assertTrue(archive.getmember('install.sh').mode & 0o111)
-            self.assertIn('scripts/locate.sh', names)
-            self.assertIn('server/manage.py', names)
-            self.assertIn('client/skills/review-skill-updates/SKILL.md', names)
-            self.assertFalse([name for name in names if name.startswith(('app/', 'tests/', 'skills/'))], names)
+                for name in ('install.sh', *build_engine.CLIENTS['linux']):
+                    self.assertTrue(archive.getmember(name).mode & 0o111, name)
             with zipfile.ZipFile(Path(first) / (base + '.zip')) as archive:
-                self.assertEqual(sorted(archive.namelist()), sorted(names))
-            feed = json.loads((Path(first) / 'latest.json').read_text(encoding='utf-8'))
+                windows = archive.namelist()
+            # Each system gets its own clients; everything else is the same.
+            common = set(linux) & set(windows)
+            self.assertEqual(set(linux) - common, set(build_engine.CLIENTS['linux']))
+            self.assertEqual(set(windows) - common, set(build_engine.CLIENTS['windows']))
+            self.assertIn('server/manage.py', common)
+            self.assertIn('client/skills/review-skill-updates/SKILL.md', common)
+            self.assertFalse([name for name in common if name.startswith(('app/', 'tests/', 'skills/', 'client/src/'))], common)
+            # The clients before 0.9.0 read latest.json.
+            self.assertEqual((Path(first) / 'latest.json').read_bytes(), (Path(first) / 'feed.json').read_bytes())
+            feed = json.loads((Path(first) / 'feed.json').read_text(encoding='utf-8'))
             self.assertEqual(feed['version'], version)
-            self.assertEqual((Path(first) / 'feed.json').read_bytes(), (Path(first) / 'latest.json').read_bytes())
             self.assertEqual(feed['format'], {'min': 1, 'max': 1})
             self.assertEqual((Path(first) / 'skillarium.sh').read_bytes(),
                              subprocess.run(['git', '-C', str(ROOT), 'show', 'HEAD:scripts/skillarium.sh'],
@@ -52,22 +58,30 @@ class ReleaseTests(unittest.TestCase):
                 self.assertTrue(entry['url'].endswith(f'/v{version}/{file}'))
                 self.assertEqual(entry['sha512'], hashlib.sha512((Path(first) / file).read_bytes()).hexdigest())
 
-    def test_an_engine_that_needs_node_never_stands_in_latest_json(self):
-        files = [*build_engine.engine_files(), ('client/runtime.txt', 0o644, b'node 99.0.0\n')]
+    def test_a_release_needs_the_clients_of_all_systems(self):
+        missing = [name for names in build_engine.CLIENTS.values() for name in names if not (ROOT / name).is_file()]
+        if not missing:
+            self.skipTest('All clients are built here')
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder) / 'out'
-            for latest in (None, b'{"version": "1.0.0"}'):
-                with self.assertRaisesRegex(SystemExit, 'must go on naming 0.9.0'):
-                    build_engine.build('1.0.0', out, files=files, latest=latest)
-                self.assertFalse(out.exists())
-            build_engine.build('1.0.0', out, files=files, latest=b'{"version": "0.9.0"}')
-            self.assertEqual((out / 'latest.json').read_bytes(), b'{"version": "0.9.0"}')
-            self.assertEqual(json.loads((out / 'feed.json').read_text(encoding='utf-8'))['version'], '1.0.0')
+            result = self.run_build(out)[1]
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('is not built: run client/build.py on its system', result.stderr)
+            self.assertFalse(out.exists())
+
+    def test_the_app_carries_the_client_of_its_system(self):
+        with tempfile.TemporaryDirectory() as folder:
+            version = json.loads((ROOT / 'app' / 'package.json').read_text(encoding='utf-8'))['version']
+            subprocess.run([sys.executable, str(ROOT / 'release' / 'build_engine.py'), '--version', version, '--stage', folder],
+                           check=True, capture_output=True)
+            clients = [path.relative_to(folder).as_posix() for path in (Path(folder) / 'client' / 'dist').iterdir()]
+            self.assertEqual(clients, [client.PROGRAM])
+            shown = subprocess.run([str(Path(folder) / client.PROGRAM), '--version'], capture_output=True, text=True)
+            self.assertEqual(shown.stdout.strip(), version)
 
     def test_version_must_match_the_app(self):
         with tempfile.TemporaryDirectory() as out:
-            result = subprocess.run([sys.executable, str(ROOT / 'release' / 'build_engine.py'), '--version', '99.0.0',
-                                     '--out', out], capture_output=True, text=True)
+            result = self.run_build(out, version='99.0.0')[1]
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('app/package.json has version', result.stderr)
 

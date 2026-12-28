@@ -1,9 +1,9 @@
 # Skillarium
 
 Общая библиотека скиллов для агентов (Codex, Claude Code) на всех ваших
-компьютерах и во всех проектах. Skillarium — это движок: нативные клиенты
-Linux/Windows (`install.*`, `projects.*`, `scripts/`), сервер (`server/`),
-приложение (`app/`) и шаблон библиотеки (`templates/library/`).
+компьютерах и во всех проектах. Skillarium — это движок: клиент для
+Windows и Linux (`client/`, Rust), сервер (`server/`), приложение
+(`app/`) и шаблон библиотеки (`templates/library/`).
 
 Ваши скиллы живут не здесь, а в **вашей библиотеке** — отдельном
 Git-репозитории в вашей Gitea: папки `skills/<name>/`, реестр `sources.json`,
@@ -23,7 +23,7 @@ request с автоматическим слиянием. Основная ве�
 ### Сервер библиотеки (Linux, без графики)
 
 Одна команда на машине, которая будет сервером (у автора — `i3`). Нужны Git,
-Python 3.9+, jq, curl, flock, пользовательский systemd и linger
+Python 3.9+, curl, пользовательский systemd и linger
 (`sudo loginctl enable-linger $USER`); чего не хватает, установщик подскажет.
 
 ```bash
@@ -62,7 +62,8 @@ Windows — Git Credential Manager, если он есть) и сообщают 
 ### Клиенты
 
 Команды печатает установщик сервера; токен в них не входит — установка
-спрашивает его сама (обычно токен служебного бота).
+спрашивает его сама (обычно токен служебного бота). Заранее нужен только Git:
+остальное команда скачивает сама в профиль пользователя.
 
 Windows 10/11 (PowerShell, без прав администратора):
 
@@ -75,6 +76,9 @@ Linux:
 ```bash
 curl -fsSL https://github.com/Seekeer/Skillarium/releases/latest/download/skillarium.sh | bash -s -- client --library https://gitea.example.org/owner/skills.git
 ```
+
+Пока последний стабильный выпуск — 0.9.0, первая установка на Linux идёт через её движок, в
+том числе в канал beta. Ему нужны ещё `jq` и `flock`; с выпуском 1.0.0 это требование уйдёт.
 
 Клиентская установка ставит движок и приложение того же выпуска (NSIS в
 профиль пользователя; на Linux — AppImage в `~/.local/bin` с пунктом меню),
@@ -128,42 +132,46 @@ skillarium disconnect team [--force]       # убрать ссылки и под
 
 - Приложение обновляется само (electron-updater) и предлагает перезапуск; с
   ним обновляется и движок, который оно несёт: при запуске приложение
-  раскладывает свой движок в `versions/<версия>` и переключает `current`.
+  раскладывает свой движок в `versions/<версия>` и переключает `current`. Все
+  действия приложение выполняет командами клиента из этого движка.
   Окно «Настройки» показывает версии приложения и движка, канал и состояние
   обновления; там же «Проверить обновления» и «Перезапустить и обновить».
 - Машины без приложения обновляет `skillarium self-update` по таймеру.
-- Следующим версиям клиента нужен свой Node.js. 0.9.0 скачивает его в `runtime/` и
-  запускает для проверки до перехода на такую версию; не вышло — остаётся сама и
-  пробует снова через час, продолжая прерванную загрузку.
+- И приложение, и `self-update` запускают нового клиента для проверки до перехода на
+  его версию; не вышло (запрещён политикой, испорчен, нет для этой системы) — остаётся
+  прежняя. Версии 0.2.x и 0.9.0 этого не проверяют: они переходят сразу.
+- Клиент не подписан. Если антивирус удалил `client\dist\skillarium.exe`, разрешите его
+  там и повторите установку: она вернёт файл на место.
 - Приложение не откатывает движок: если `current` новее его собственного
   движка (например, после `self-update --channel beta`), он остаётся.
 - На Windows `current` — junction, и его замена занимает два шага (удалить и
   создать); синхронизация, попавшая ровно в этот момент, пропускает один час.
 - `skillarium add <ссылка или папка>` — добавить скилл в библиотеку: ссылка
-  на репозиторий, папку скилла или его SKILL.md, или своя папка (нужен
-  Python 3.9+; внешний источник регистрирует назначенный сервер, см.
-  [server/README.md](server/README.md#команды-сервера)).
+  на репозиторий, папку скилла или его SKILL.md, или своя папка (подробнее —
+  [server/README.md](server/README.md#команды-сервера), `skillarium add --help`).
+- `skillarium sync` — синхронизировать сейчас, не дожидаясь расписания.
 - `skillarium status` — версия, канал, формат библиотеки и режим;
   `skillarium rollback` — вернуться на предыдущую версию (она пропускается до
   следующего выпуска); `skillarium self-update --channel beta` — канал
-  предварительных выпусков.
+  предварительных выпусков, для приложения — после его перезапуска. Канал stable
+  их не получает; вернуться на него — `--channel stable`, следующий выпуск придёт сам.
 - Библиотеку поднимает до нового формата только сервер. Машина со старым
   движком в это время работает только на чтение: скиллы есть, правки не
   публикуются, приложение предлагает обновиться.
 
 Выпуски публикуются по тегу `v<версия>` (`.github/workflows/release.yml`):
-установщики приложения, архивы движка, `skillarium.sh`/`skillarium.ps1` и описание
-выпуска `latest.json`. То же описание `feed.json` читают клиенты с 0.9.0: в выпусках,
-которым нужен Node.js, `latest.json` останется описанием 0.9.0. План распространения —
+установщики приложения, архивы движка с клиентами для своей системы,
+`skillarium.sh`/`skillarium.ps1` и описание выпуска `feed.json` (`latest.json` — то же
+для клиентов до 0.9.0). План распространения —
 [.scratch/skillarium-distribution/plan.md](.scratch/skillarium-distribution/plan.md),
 переход старой библиотеки со встроенным движком — [docs/migration.md](docs/migration.md).
 
 ## Подключение компьютера вручную
 
-Обычно не нужно: установка выше делает то же самое. Требования: на Linux —
-Git, Bash, jq, curl, flock; на Windows 10/11 — Git, PowerShell 5.1+ и Windows
-Script Host с VBScript, без администратора и Developer Mode. Команды
-выполняются из установленного движка (`current`) с явной библиотекой:
+Обычно не нужно: установка выше делает то же самое. Нужен Git; на Windows
+10/11 — ещё Windows Script Host с VBScript (есть в системе), без администратора и
+Developer Mode; на Linux (x64 или arm64) — Bash. Команды выполняются из
+установленного движка (`current`) с явной библиотекой:
 
 ```bash
 bash ~/.local/share/skillarium/current/install.sh --library ~/Skillarium/library
@@ -173,12 +181,14 @@ bash ~/.local/share/skillarium/current/install.sh --library ~/Skillarium/library
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Skillarium\current\install.ps1" -Library "$env:USERPROFILE\Skillarium\library"
 ```
 
-Установщик создаёт ссылки `.agents/skills/<name>` и `.claude/skills/<name>`
+Клиент создаёт ссылки `.agents/skills/<name>` и `.claude/skills/<name>`
 прямо на `skills/<name>/` библиотеки (в Windows — junctions), добавляет папку
 в список подключённых библиотек (если её там ещё нет) и включает
-ежечасную синхронизацию всех подключённых библиотек. Python клиенту не нужен; клиент не обращается к
-внешним источникам. Git и API хостинга должны работать без запроса пароля:
-клиент берёт учётные данные из Git credential helper (токен с правом записи).
+ежечасную синхронизацию всех подключённых библиотек. К внешним источникам
+клиент обращается только по команде `skillarium add`. Git и API хостинга должны
+работать без запроса пароля: клиент берёт учётные данные из Git credential
+helper (токен с правом записи). Сертификаты и прокси — системные; для прокси
+учитываются и переменные `HTTPS_PROXY`/`NO_PROXY`.
 
 Имя машины берётся из `git config agent-skills.machine`, иначе из имени
 компьютера. Имена должны различать установки (например, Windows и WSL на одном
@@ -187,8 +197,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Skill
 
 Linux-таймер работает при активном пользовательском systemd; для работы после
 выхода нужен linger. Windows-задача работает при входе пользователя и запускает
-`scripts/sync-hidden.vbs` через `wscript.exe` со скрытой консолью; очередной
-`-Mode Sync` переводит старую задачу на этот запуск, сохраняя расписание.
+`scripts/sync-hidden.vbs` через `wscript.exe` со скрытой консолью; очередная
+синхронизация переводит старую задачу на этот запуск, сохраняя расписание.
 Не переносите Git-копию без исправления ссылок и расписания.
 
 ## Правки скиллов
@@ -240,8 +250,7 @@ Linux-таймер работает при активном пользовате
 
 Политику переключают с любого клиента, в обе стороны: в приложении — колонка
 «Обновлять автоматически», в терминале — `skillarium policy <skill>
-auto|confirm` (режимы установщика `install.sh --policy`, `install.ps1 -Mode
-Policy`). Меняется одна строка `sources.json`, публикация — обычным PR;
+auto|confirm`. Меняется одна строка `sources.json`, публикация — обычным PR;
 до его принятия приложение показывает «Ждёт принятия». Ожидающее обновление
 после переключения на `auto` сервер применяет при ближайшем обслуживании.
 
@@ -258,9 +267,7 @@ skillarium approve <skill> <commit>
 skillarium resolve <skill> <commit> keep-ours|take-upstream|merged
 ```
 
-Это те же режимы установщика (`install.sh --updates|--review|--approve|--resolve`,
-`install.ps1 -Mode Updates|Review|Approve|Resolve`) установленного движка для
-библиотеки из конфига.
+Команды берут первую подключённую библиотеку, другую — `--library <имя>`.
 
 `review` показывает итоговый diff относительно текущей общей версии и
 готовит копию для разбора в `.git/agent-skills-review/<skill>` (вне
@@ -277,20 +284,19 @@ skillarium resolve <skill> <commit> keep-ours|take-upstream|merged
 `skills/<name>/`: правка через любой проект сразу видна всем подключениям
 этого компьютера и публикуется как обычная правка скилла.
 
-Команды — серверная часть раздела «Проекты» локального приложения:
+Раздел «Проекты» приложения выполняет те же команды:
 
 ```bash
-bash projects.sh register <папка-проекта>
-bash projects.sh bind <папка-проекта> <skill>
-bash projects.sh unbind <папка-проекта> <skill> [global|library]
-bash projects.sh global <skill> on|off
-bash projects.sh status
-bash projects.sh conflicts
-bash projects.sh resolve <решение.json>
+skillarium projects register <папка-проекта>
+skillarium projects bind <папка-проекта> <skill>
+skillarium projects unbind <папка-проекта> <skill> [global|library]
+skillarium projects global <skill> on|off
+skillarium projects status
+skillarium projects conflicts
+skillarium projects resolve <решение.json>
 ```
 
-На Windows: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\projects.ps1 <команда> ...`
-(ссылки — junction). `status` и ответ на последнее отключение выводят JSON.
+`status` и ответ на последнее отключение выводят JSON.
 Код 3 означает, что отключается последний проект и нужен выбор: `global`
 (доступен глобально) или `library` (только в библиотеке); без выбора ничего
 не меняется. Код 4 — подключение сохранено, но не применено из-за чужого
@@ -305,7 +311,8 @@ bash projects.sh resolve <решение.json>
 показа, ничего не сливается и возвращается код 5. Итог, который больше не
 является корректным скиллом, отклоняется до слияния.
 
-Приложение: `cd app && npm ci && npm start` (Electron, React). UI-проверки:
+Приложение: `cd app && npm ci && npm start` (Electron, React); клиент собирают Rust и
+`client/build.py`. UI-проверки:
 `npm test` — Playwright запускает настоящее приложение против временной
 библиотеки и проектов. Колонка «Запуск» показывает, кто может запустить скилл,
 по заголовку его `SKILL.md`: «Сам и вручную» — агент и команда `/имя`,
@@ -332,12 +339,11 @@ bash projects.sh resolve <решение.json>
 
 ## Управление
 
-Команды выполняются из установленного движка (`current`), при необходимости
-с `--library`/`-Library`.
-Linux: `bash install.sh --sync-only`, `--link-only` (без Git-синхронизации),
-`--status` (машина, сервер, ожидающая публикация и причина, предложения),
-`--uninstall` (отключает расписание, сохраняя ссылки).
-Windows: `install.ps1 -Mode Sync`, `-Mode Link`, `-Mode Status`, `-Mode Uninstall`.
+`skillarium sync` синхронизирует сейчас. Остальное — через файлы установленного
+движка (`current`), при необходимости с `--library`: `install.sh --link-only`
+(без Git-синхронизации), `--status` (машина, сервер, ожидающая публикация и
+причина, предложения), `--uninstall` (отключает расписание, сохраняя ссылки).
+Windows: `install.ps1 -Mode Link`, `-Mode Status`, `-Mode Uninstall`.
 
 Linux-журнал: `journalctl --user -u agent-skills.service -n 30`;
 расписание: `systemctl --user list-timers agent-skills.timer`.
@@ -354,25 +360,26 @@ Windows: `Get-ScheduledTask -TaskName 'AgentSkills-Hourly-*' | Get-ScheduledTask
 Установленный движок лежит в `~/.local/share/skillarium` (Windows:
 `%LOCALAPPDATA%\Skillarium`): `versions/<версия>/` и ссылка `current`
 (symlink, в Windows — junction), через которую идут расписания и команда
-`skillarium`. Хранятся текущая и две предыдущие версии. Библиотека ищется в
+`skillarium`. Хранятся текущая и две предыдущие версии. Клиент — одна
+программа без зависимостей: `client/dist/skillarium.exe`, на Linux
+`client/dist/skillarium-x86_64` и `skillarium-aarch64`. Библиотека ищется в
 таком порядке:
 
-1. `--library <папка>` (`-Library` в PowerShell, `--repo` у `server/manage.py`,
-   `server/run.sh` и `server/install.sh`);
+1. `--library <папка>` (`--repo` у `server/manage.py`, `server/run.sh` и
+   `server/install.sh`);
 2. переменная `SKILLARIUM_LIBRARY`;
-3. папка самого движка, если она является библиотекой (старая раскладка,
-   движок внутри библиотеки);
-4. первая из подключённых библиотек — список `libraries` (`name`, `path`,
+3. первая из подключённых библиотек — список `libraries` (`name`, `path`,
    `url`) в `~/.config/skillarium/config.json` (`%APPDATA%\Skillarium\config.json`
    в Windows); старое поле `library` читается как список из одной. Там же
    `prefer` — выбранные копии скиллов; `library` дублирует первую библиотеку
    для прежних версий. `--library` принимает и имя подключённой библиотеки.
 
 Синхронизация без явной библиотеки обходит все подключённые; ссылки и
-привязки проектов всегда строятся по всем сразу. Старая раскладка
-при синхронизации сама ставит Skillarium и переводит расписание на `current`
-(мост, `scripts/bridge.*`; `SKILLARIUM_NO_BRIDGE=1` отключает), после чего
-файлы движка убираются из библиотеки — см. [docs/migration.md](docs/migration.md).
+привязки проектов всегда строятся по всем сразу. Библиотека старой раскладки,
+внутри которой лежит движок 0.2.x, при синхронизации сама ставит Skillarium и
+переводит расписание на `current`, после чего файлы движка убираются из неё —
+см. [docs/migration.md](docs/migration.md). Серверные команды понимают и такую
+библиотеку: папка движка проверяется после явных путей и до конфига.
 
 `agent-skills.json` содержит `format` (по умолчанию 1). Если библиотека —
 локальная или в `origin` — новее, чем понимает движок, всё, что пишет в неё
@@ -380,7 +387,7 @@ Windows: `Get-ScheduledTask -TaskName 'AgentSkills-Hourly-*' | Get-ScheduledTask
 конфликтов), отказывается: скиллы продолжают работать, правки остаются
 локальными. Сервер в таком случае ничего не обслуживает, а приложение
 показывает предупреждение. Поддерживаемый формат задаётся в
-`scripts/locate.*` и `server/hosting.py`; держите их равными.
+`client/src/library.ts` и `server/hosting.py`; сборка выпуска сверяет их.
 
 `policy_engine` в `agent-skills.json` — версия и sha512 выпуска Skillarium,
 чью политику запускает проверка PR библиотеки. Её поднимает только

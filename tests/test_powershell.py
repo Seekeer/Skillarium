@@ -1,4 +1,4 @@
-"""Native Windows client through install.ps1 with real NTFS junctions.
+"""The client on Windows through install.ps1 with real NTFS junctions.
 
 Uses Windows PowerShell 5.1, a bare remote and the fake hosting; the profile
 of child processes is a temporary directory. Skipped outside Windows.
@@ -144,7 +144,7 @@ class WindowsClientTests(unittest.TestCase):
         env = dict(self.lib.env, HOME=str(self.lib.home), USERPROFILE=str(self.lib.home),
                    LOCALAPPDATA=str(self.lib.home / 'AppData' / 'Local'))
         result = subprocess.run([POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File',
-                                 str(self.client / 'projects.ps1'), 'status'], env=env, capture_output=True,
+                                 str(self.lib.engine / 'projects.ps1'), '-Library', str(self.client), 'status'], env=env, capture_output=True,
                                 text=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stderr)
         line = [item for item in result.stdout.splitlines() if item.startswith('{')][-1]

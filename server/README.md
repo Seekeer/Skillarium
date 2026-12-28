@@ -4,7 +4,7 @@
 обслуживает внешние источники, реестр и базы `upstream/<name>/`. Назначение
 хранится в `agent-skills.json` (`server.machine`), первоначально `i3`.
 Серверу нужны Python 3.9+, Git (лучше 2.38+ для слияния без рабочей копии),
-Bash, flock и пользовательский systemd.
+Bash и пользовательский systemd.
 
 Сервер ставится одной командой `skillarium server --repo <url>` (см.
 «Установка» в корневом README; код — `server/setup.sh` и `server/setup.py`).
@@ -57,7 +57,7 @@ python3 server/manage.py maintain --apply-auto
 
 ## Команды сервера
 
-Новый скилл — одна команда на любой машине, где есть Python:
+Новый скилл — одна команда на любой подключённой машине:
 
 ```bash
 skillarium add https://github.com/owner/repo/tree/main/skills/example   # папка, её SKILL.md или репозиторий
@@ -70,8 +70,9 @@ GitLab, Gitea/Forgejo, raw.githubusercontent.com; другой HTTPS-адрес 
 перечисляет их. Политику обновлений спрашивает, если не задан `--policy
 auto|confirm`; `--dry-run` только проверяет ссылку. Внешний источник
 можно зарегистрировать с любой машины; своя папка идёт как `import-local`.
-`skillarium add` вызывает `manage.py add` установленного движка. Те же
-действия по отдельности:
+`skillarium add` — команда клиента (`client/src/add.ts`), Python ей не нужен;
+хеши и содержимое совпадают с тем, что считает сервер. Серверные команды для
+тех же действий:
 
 ```bash
 python3 server/manage.py register example --git-url https://example.org/owner/repo.git --path skills/example --ref refs/heads/main --policy auto
@@ -87,8 +88,7 @@ python3 server/manage.py import-local /path/to/my-skill [--dry-run|--no-publish]
 папку, базу и запись через серверный PR. `--auto-update yes|no` по-прежнему
 означает `--policy auto|confirm`. `approve`/`resolve` принимают только
 актуальное предложение с указанной revision и общей версией; их можно
-выполнить на любой машине с Python. Клиентские аналоги без Python описаны в
-корневом README. `detach` превращает внешний скилл в собственный (только сервер).
+выполнить на любой машине с Python. Клиентские аналоги описаны в корневом README. `detach` превращает внешний скилл в собственный (только сервер).
 `import-local` копирует папку в `skills/<name>/` и запускает синхронизацию
 клиента; запись в реестр сервер добавит сам.
 
@@ -201,12 +201,11 @@ python3 server/manage.py absorb-updater --updater ../agent-skills-updater --revi
 
 ## Клиентские файлы
 
-`install.sh`, `install.ps1`, `scripts/*`, корневые README и `.gitattributes`
-— единственный эталон клиента; `.agent-skills-client.json` хранит их хеши
-(LF/CRLF не учитываются). После правки клиента выполните
-`python3 server/manage.py client-manifest --write` в том же изменении; CI
-проверяет актуальность манифеста. Такие изменения публикуются обычным PR
-разработчика и не попадают в автоматические клиентские коммиты.
+Клиент живёт в движке (`client/`), в библиотеках его нет. Библиотека старой
+раскладки, где движок 0.2.3 или старше лежит рядом со скиллами, хранит хеши его
+файлов в `.agent-skills-client.json`; их проверяют `manage.py status` и
+`manage.py client-manifest` для такой библиотеки (`CLIENT_FILES` в
+`server/absorb_updater.py` — список её файлов, новые туда не добавляются).
 
 Исследование подходов к конфликтам: [research/local-skill-conflicts.md](../research/local-skill-conflicts.md).
 

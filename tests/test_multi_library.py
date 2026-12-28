@@ -1,10 +1,10 @@
 """Several libraries on one client: order, preferred copies, project entries naming a
 library, isolated synchronization failures, disconnection and stale links.
 
-Runs the native client of the current OS (Windows PowerShell with junctions, or Bash
-with symlinks) from an engine folder that is not a library, so the connected libraries
-come from the Skillarium configuration as on an installed machine. Everything lives in
-temporary folders; the scheduler is never touched (SKILLARIUM_TASK_NAME).
+Runs the client (junctions on Windows, symlinks on Linux) from an engine folder of its
+own, so the connected libraries come from the Skillarium configuration as on an installed
+machine. Everything lives in temporary folders; the scheduler is never touched
+(SKILLARIUM_TASK_NAME).
 """
 import json
 import os
@@ -15,13 +15,9 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1]
-WINDOWS = os.name == 'nt'
-PWSH = os.environ.get('AGENT_SKILLS_PWSH') or 'powershell.exe'
-HAS_BASH_CLIENT = not WINDOWS and all(shutil.which(tool) for tool in ('bash', 'jq', 'flock'))
-ENGINE_FILES = ['install.sh', 'install.ps1', 'projects.sh', 'projects.ps1',
-                'scripts/client.sh', 'scripts/client.ps1', 'scripts/bindings.sh', 'scripts/bindings.ps1',
-                'scripts/sync-hidden.vbs', 'scripts/locate.sh', 'scripts/locate.ps1']
+import client
+from client import ROOT, WINDOWS
+
 AGENTS = ['.agents', '.claude']
 
 
@@ -34,7 +30,6 @@ def same_path(left, right):
     return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
 
 
-@unittest.skipUnless(WINDOWS or HAS_BASH_CLIENT, 'native client tools unavailable')
 class MultiLibraryTests(unittest.TestCase):
     def setUp(self):
         base = Path(tempfile.gettempdir()).resolve()
@@ -47,16 +42,13 @@ class MultiLibraryTests(unittest.TestCase):
                         XDG_CACHE_HOME=str(self.home / '.cache'), XDG_STATE_HOME=str(self.home / '.local/state'),
                         XDG_CONFIG_HOME=str(self.home / '.config'), LOCALAPPDATA=str(self.home / 'AppData/Local'),
                         APPDATA=str(self.home / 'AppData/Roaming'), GIT_CONFIG_GLOBAL=os.devnull,
-                        GIT_CONFIG_NOSYSTEM='1', AGENT_SKILLS_LOCK_TIMEOUT='30', SKILLARIUM_NO_BRIDGE='1',
+                        GIT_CONFIG_NOSYSTEM='1', AGENT_SKILLS_LOCK_TIMEOUT='30',
                         SKILLARIUM_TASK_NAME='Skillarium-Test-' + os.urandom(4).hex(),
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.invalid',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.invalid')
         for key in ['XDG_DATA_HOME', 'GIT_DIR', 'GIT_WORK_TREE', 'SKILLARIUM_LIBRARY', 'AGENT_SKILLS_LIBRARY']:
             self.env.pop(key, None)
-        self.engine = self.root / 'engine'
-        for relative in ENGINE_FILES:
-            (self.engine / relative).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, self.engine / relative)
+        self.engine = client.copy_engine(self.root / 'engine')
         self.personal = self.make_library('personal', ['shared-skill', 'own-skill'])
         self.team = self.make_library('team', ['shared-skill', 'team-skill'])
         self.write_config([('personal', self.personal), ('team', self.team)])
@@ -110,12 +102,7 @@ class MultiLibraryTests(unittest.TestCase):
         folder = self.home / ('AppData/Roaming/Skillarium' if WINDOWS else '.config/skillarium')
         return json.loads((folder / 'config.json').read_text(encoding='utf-8-sig'))
 
-    def run_engine(self, script, *args, expected=0):
-        if WINDOWS:
-            command = [PWSH, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                       '-File', str(self.engine / (script + '.ps1')), *[str(arg) for arg in args]]
-        else:
-            command = ['bash', str(self.engine / (script + '.sh')), *[str(arg) for arg in args]]
+    def run_client(self, command, expected=0):
         result = subprocess.run(command, env=self.env, capture_output=True)
         output = result.stdout.decode('utf-8', 'replace') + result.stderr.decode('utf-8', 'replace')
         if expected is not None:
@@ -124,13 +111,13 @@ class MultiLibraryTests(unittest.TestCase):
         return output
 
     def link(self, expected=0):
-        return self.run_engine('install', *(['-Mode', 'Link'] if WINDOWS else ['--link-only']), expected=expected)
+        return self.run_client(client.installer(self.engine, 'link'), expected)
 
     def sync(self, expected=0):
-        return self.run_engine('install', *(['-Mode', 'Sync'] if WINDOWS else ['--sync-only']), expected=expected)
+        return self.run_client(client.installer(self.engine, 'sync'), expected)
 
     def projects(self, *args, expected=0):
-        return self.run_engine('projects', *args, expected=expected)
+        return self.run_client(client.projects(self.engine, *args), expected)
 
     def status(self):
         self.projects('status')

@@ -47,12 +47,14 @@ if (-not $NoBuild) {
     # The engine keeps the version of package.json (build_engine.py checks it); -Version
     # changes only what the app reports to its updater.
     $packageVersion = (Get-Content -Raw -LiteralPath (Join-Path $app 'package.json') | ConvertFrom-Json).version
+    & python (Join-Path $root 'client\build.py')
+    if ($LASTEXITCODE) { throw 'Building the client failed.' }
     & python (Join-Path $root 'release\build_engine.py') --version $packageVersion --stage (Join-Path $app 'build\engine')
     if ($LASTEXITCODE) { throw 'Staging the engine failed.' }
     Push-Location $app
     try {
-        & npx vite build
-        if ($LASTEXITCODE) { throw 'Renderer build failed.' }
+        & npm run build
+        if ($LASTEXITCODE) { throw 'Building the app failed.' }
         $arguments = @('electron-builder', '--win', 'nsis', '--publish', 'never')
         if ($Version) { $arguments += "-c.extraMetadata.version=$Version" }
         & npx @arguments
@@ -106,7 +108,6 @@ $env:LOCALAPPDATA = "$profileRoot\AppData\Local"
 $env:APPDATA = "$profileRoot\AppData\Roaming"
 $env:SKILLARIUM_HOME = "$profileRoot\AppData\Local\Skillarium"
 $env:SKILLARIUM_LIBRARY = $library
-$env:SKILLARIUM_NO_BRIDGE = '1'
 $env:SKILLARIUM_NO_INSTALL = '1'
 $env:SKILLARIUM_TASK_NAME = 'Skillarium-Verify-Packaged'
 $env:SKILLARIUM_UPDATE_TASK = 'Skillarium-Verify-Packaged-Update'

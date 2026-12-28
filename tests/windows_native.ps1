@@ -2,20 +2,19 @@
 # Uses actual junctions and Task Scheduler; never substitutes their implementations.
 $ErrorActionPreference = 'Stop'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) { throw 'Windows is required.' }
-# Legacy-layout syncs would install Skillarium from GitHub; tests/test_bridge.py covers it.
-$env:SKILLARIUM_NO_BRIDGE = '1'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 # A unique task name keeps an existing installation of this account untouched.
 $scheduledName = 'AgentSkills-Test-' + [Guid]::NewGuid().ToString('N')
 $testRoot = Join-Path ([IO.Path]::GetTempPath()) ('agent skills windows ' + [Guid]::NewGuid().ToString('N'))
 $testHome = Join-Path $testRoot 'isolated profile'
+$engine = Join-Path $testRoot 'engine with spaces'
 $seed = Join-Path $testRoot 'controller'
 $remote = Join-Path $testRoot 'catalog.git'
 $consumer = Join-Path $testRoot 'client with spaces'
-$savedHome = $HOME
 $savedEnvironment = @{}
-foreach ($key in @('HOME', 'USERPROFILE', 'LOCALAPPDATA', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
-                   'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL')) {
+foreach ($key in @('HOME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
+                   'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL',
+                   'SKILLARIUM_TASK_NAME', 'SKILLARIUM_LIBRARY')) {
     $savedEnvironment[$key] = [Environment]::GetEnvironmentVariable($key, 'Process')
 }
 $installedTask = $false
@@ -32,29 +31,35 @@ function Invoke-TestGit {
     return $output
 }
 
+function Invoke-Installer {
+    param([string]$Mode)
+    & (Join-Path $engine 'install.ps1') -Library $consumer -Mode $Mode
+    if ($LASTEXITCODE -ne 0) { throw "The client failed in $Mode mode (exit $LASTEXITCODE)." }
+}
+
 try {
     [IO.Directory]::CreateDirectory($testHome) | Out-Null
     [IO.Directory]::CreateDirectory($seed) | Out-Null
-    Set-Variable -Name HOME -Value $testHome -Scope Global -Force
     $env:HOME = $testHome
     $env:USERPROFILE = $testHome
     $env:LOCALAPPDATA = Join-Path $testHome 'AppData/Local'
+    $env:APPDATA = Join-Path $testHome 'AppData/Roaming'
+    $env:SKILLARIUM_TASK_NAME = $scheduledName
+    $env:SKILLARIUM_LIBRARY = $null
     $env:GIT_CONFIG_GLOBAL = Join-Path $testRoot 'global.gitconfig'
     [IO.File]::WriteAllText($env:GIT_CONFIG_GLOBAL, '')
     $env:GIT_CONFIG_NOSYSTEM = '1'
     $env:GIT_AUTHOR_NAME = $env:GIT_COMMITTER_NAME = 'agent-skills-test'
     $env:GIT_AUTHOR_EMAIL = $env:GIT_COMMITTER_EMAIL = 'test@example.invalid'
 
-    foreach ($relative in @('install.ps1', 'scripts/client.ps1', 'scripts/bindings.ps1', 'scripts/locate.ps1', 'scripts/bridge.ps1', 'scripts/sync-hidden.vbs', '.gitattributes', 'agent-skills.json')) {
-        $destination = Join-Path $seed $relative
+    foreach ($relative in @('install.ps1', 'scripts/skillarium.ps1', 'scripts/sync-hidden.vbs', 'client/dist/skillarium.exe')) {
+        $destination = Join-Path $engine $relative
         [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
-        $source = Join-Path $projectRoot $relative
-        if ($relative -eq 'agent-skills.json') { $source = Join-Path $projectRoot 'templates/library/agent-skills.json' }
-        Copy-Item -LiteralPath $source -Destination $destination
+        Copy-Item -LiteralPath (Join-Path $projectRoot $relative) -Destination $destination
     }
-    $installerText = [IO.File]::ReadAllText((Join-Path $seed 'install.ps1'))
-    $installerText = $installerText.Replace('"AgentSkills-Hourly-$($identity.User.Value)"', ('"' + $scheduledName + '"'))
-    [IO.File]::WriteAllText((Join-Path $seed 'install.ps1'), $installerText, (New-Object Text.UTF8Encoding($false)))
+    foreach ($name in @('.gitattributes', 'agent-skills.json')) {
+        Copy-Item -LiteralPath (Join-Path $projectRoot "templates/library/$name") -Destination $seed
+    }
     $payload = Join-Path $seed 'skills/windows-ci'
     [IO.Directory]::CreateDirectory($payload) | Out-Null
     [IO.File]::WriteAllText((Join-Path $payload 'SKILL.md'), "---`nname: windows-ci`ndescription: Native Windows test`n---`nInitial")
@@ -71,10 +76,9 @@ try {
     Invoke-TestGit -Directory $seed -Arguments @('remote', 'add', 'origin', $remote) | Out-Null
     Invoke-TestGit -Directory $seed -Arguments @('push', '-u', 'origin', 'main') | Out-Null
     Invoke-TestGit -Directory $testRoot -Arguments @('clone', $remote, $consumer) | Out-Null
-    $installer = Join-Path $consumer 'install.ps1'
 
     # Link-only mode must exercise actual native junction creation.
-    & $installer -Mode Link
+    Invoke-Installer Link
     foreach ($catalog in @('.agents', '.claude')) {
         $linkPath = Join-Path $testHome "$catalog/skills/windows-ci"
         $link = Get-Item -LiteralPath $linkPath -Force
@@ -85,13 +89,17 @@ try {
 
     # Register a real task and inspect its definition, including quoted paths.
     $installedTask = $true
-    & $installer -Mode Install
+    Invoke-Installer Install
     $task = Get-ScheduledTask -TaskName $scheduledName
-    $launcher = Join-Path $consumer 'scripts/sync-hidden.vbs'
-    Test-Assert ($task.Actions[0].Execute -ieq (Join-Path $env:SystemRoot 'System32/wscript.exe')) 'Wrong scheduled executable.'
+    $launcher = Join-Path $engine 'scripts\sync-hidden.vbs'
+    Test-Assert ($task.Actions[0].Execute -ieq (Join-Path $env:SystemRoot 'System32\wscript.exe')) 'Wrong scheduled executable.'
     Test-Assert ($task.Actions[0].Arguments.Contains(('"' + $launcher + '"'))) 'Launcher path is not quoted.'
     Test-Assert ($task.Actions[0].Arguments -match '//B //NoLogo') 'Task does not run in background.'
-    Test-Assert ($task.Actions[0].WorkingDirectory -eq $consumer) 'Wrong task working directory.'
+    Test-Assert ($task.Actions[0].WorkingDirectory -eq $engine) 'Wrong task working directory.'
+    # The library joined the connected ones, so the task needs no argument for it.
+    Test-Assert (-not $task.Actions[0].Arguments.Contains($consumer)) 'The task is bound to one library.'
+    $configured = (Get-Content -LiteralPath (Join-Path $env:APPDATA 'Skillarium\config.json') -Raw | ConvertFrom-Json).library
+    Test-Assert ($configured -eq $consumer) 'The library is not connected.'
     Test-Assert ($task.Triggers[0].Repetition.Interval -eq 'PT1H') 'Task is not hourly.'
     Test-Assert ([string]$task.Principal.LogonType -eq 'Interactive') 'Unexpected task logon type.'
     Test-Assert ([string]$task.Settings.MultipleInstances -eq 'IgnoreNew') 'Overlapping runs are allowed.'
@@ -107,7 +115,7 @@ try {
     Invoke-TestGit -Directory $seed -Arguments @('add', '.') | Out-Null
     Invoke-TestGit -Directory $seed -Arguments @('commit', '-m', 'Remote update') | Out-Null
     Invoke-TestGit -Directory $seed -Arguments @('push') | Out-Null
-    & $installer -Mode Sync
+    Invoke-Installer Sync
     Test-Assert (Test-Path -LiteralPath (Join-Path $testHome '.claude/skills/windows-ci/remote.txt')) 'Remote update did not reach the junction.'
 
     # A foreign directory must survive a failed installation attempt.
@@ -116,11 +124,11 @@ try {
     [IO.Directory]::CreateDirectory($foreign) | Out-Null
     [IO.File]::WriteAllText((Join-Path $foreign 'private.txt'), 'keep')
     $failed = $false
-    try { & $installer -Mode Link } catch { $failed = $true }
+    try { Invoke-Installer Link } catch { $failed = $true }
     Test-Assert $failed 'Foreign installation did not raise a conflict.'
     Test-Assert ([IO.File]::ReadAllText((Join-Path $foreign 'private.txt')) -eq 'keep') 'Foreign installation changed.'
 
-    & $installer -Mode Uninstall
+    Invoke-Installer Uninstall
     $installedTask = $false
     Test-Assert (-not (Get-ScheduledTask -TaskName $scheduledName -ErrorAction SilentlyContinue)) 'Uninstall retained the task.'
     Test-Assert (Test-Path -LiteralPath $installed) 'Uninstall removed installed skills.'
@@ -133,7 +141,6 @@ try {
         $link = Get-Item -LiteralPath $linkPath -Force -ErrorAction SilentlyContinue
         if ($link -and $link.LinkType -eq 'Junction') { [IO.Directory]::Delete($linkPath) }
     }
-    Set-Variable -Name HOME -Value $savedHome -Scope Global -Force
     foreach ($key in $savedEnvironment.Keys) {
         [Environment]::SetEnvironmentVariable($key, $savedEnvironment[$key], 'Process')
     }

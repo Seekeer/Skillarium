@@ -1,10 +1,12 @@
-"""Bridge of the legacy layout: a library clone that still carries the engine
-installs Skillarium from the releases during its sync, configures the clone and
-moves its schedule to the installed engine (stage 7 of the distribution plan).
+"""Bridge of the legacy layout: a library clone that still carries the engine (0.2.3, in
+PowerShell and Bash) installs today's Skillarium from the releases during its sync,
+configures the clone and moves its schedule to the installed engine.
 """
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 
 from fake_releases import FakeReleases
@@ -15,7 +17,7 @@ WINDOWS = os.name == 'nt'
 
 class Bridge:
     def setUp(self):
-        self.lib = Library(self)
+        self.lib = Library(self, legacy=True)
         self.lib.register()
         self.releases = FakeReleases(self.lib.root / 'releases')
         self.addCleanup(self.releases.stop)
@@ -30,8 +32,14 @@ class Bridge:
     def config(self):
         raise NotImplementedError
 
-    def sync(self, expected=0):
+    def command(self):
         raise NotImplementedError
+
+    def sync(self, expected=0):
+        result = subprocess.run(self.command(), env=self.lib.env, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        output = result.stdout + result.stderr
+        self.assertEqual(result.returncode, expected, output)
+        return output
 
     def downloads(self):
         return [path for path in self.releases.requests if 'skillarium-engine-' in path]
@@ -43,8 +51,10 @@ class Bridge:
         self.assertEqual(Path(json.loads(self.config().read_text(encoding='utf-8'))['library']).resolve(),
                          self.clone.resolve())
         self.assertTrue(self.lib.installed().exists())
+        downloaded = len(self.downloads())
         self.sync()
-        self.assertEqual(len(self.downloads()), 1)
+        # The bootstrap engine and the installed one, once: the second sync downloads nothing.
+        self.assertEqual(len(self.downloads()), downloaded)
 
     def test_unreachable_releases_only_postpone_the_bridge(self):
         self.lib.env['SKILLARIUM_RELEASES'] = 'http://127.0.0.1:9/releases'
@@ -72,17 +82,19 @@ class PowerShellBridgeTests(Bridge, unittest.TestCase):
     def config(self):
         return self.lib.home / 'AppData' / 'Roaming' / 'Skillarium' / 'config.json'
 
-    def sync(self, expected=0):
-        return self.lib.powershell(self.clone, 'Sync', expected=expected)
+    def command(self):
+        return [POWERSHELL, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                '-File', str(self.clone / 'install.ps1'), '-Mode', 'Sync']
 
 
-@unittest.skipUnless(HAS_BASH_CLIENT, 'Linux client tools unavailable')
+@unittest.skipUnless(HAS_BASH_CLIENT and all(shutil.which(tool) for tool in ('jq', 'flock', 'curl')),
+                     'tools of the Bash client unavailable')
 class BashBridgeTests(Bridge, unittest.TestCase):
     def config(self):
         return self.lib.home / '.config' / 'skillarium' / 'config.json'
 
-    def sync(self, expected=0):
-        return self.lib.sync(self.clone, expected=expected)
+    def command(self):
+        return ['bash', str(self.clone / 'install.sh'), '--sync-only']
 
     def test_managed_timer_moves_to_the_installed_engine(self):
         self.releases.publish('0.1.0')
