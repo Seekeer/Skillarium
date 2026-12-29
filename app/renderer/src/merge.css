@@ -1,7 +1,7 @@
 /* Three-pane merge: file list on the left, aligned versions on top, the editable result below. */
 .backdrop:has(.merge) { padding: 12px; }
 .resolver.merge {
-  --mine: #26777c;
+  --mine: var(--ok);
   --mine-soft: #e8f5f6;
   --theirs: #2e7d5b;
   --theirs-soft: #d8eee3;
@@ -53,7 +53,7 @@
 .file-tab:hover { background: #e6e8f6; }
 .file-tab.active { background: var(--panel); border-left-color: var(--wire); font-weight: 600; }
 .file-tab .mark { color: var(--warn); font-size: 10px; width: 12px; text-align: center; }
-.file-tab.done .mark { color: var(--wire); font-size: 13px; }
+.file-tab.done .mark { color: var(--ok); font-size: 13px; }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px var(--mono); }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .merge-keys { margin: auto 0 0; padding: 12px 14px 4px; border-top: 1px solid var(--line); display: grid; gap: 2px 0; font-size: 12px; }
