@@ -1,5 +1,5 @@
 /* A patch bay: skills are rows, projects are columns, every cell is a socket.
-   Skillarium palette: indigo ground, turquoise book, lavender sync ring. */
+   Skillarium palette: indigo ground, turquoise accent, lavender ring. The icon adds violet and amber. */
 :root {
   --paper: #f4f5fb;
   --panel: #ffffff;
@@ -55,7 +55,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 
 .shell { display: flex; flex-direction: column; height: 100%; }
 
-/* The brand bar repeats the icon: indigo ground, lavender text, turquoise accent. */
+/* The brand bar: indigo ground, lavender text, turquoise accent; the violet icon stands out on it. */
 .topbar {
   display: flex;
   justify-content: space-between;
@@ -201,7 +201,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 .switch[aria-checked='true'] { background: var(--wire); border-color: var(--wire); }
 .switch[aria-checked='true'] .switch-knob { background: #fff; transform: translateX(18px); }
 
-/* A connected socket echoes the icon: a turquoise ring around an indigo core. */
+/* A connected socket is a turquoise ring around an indigo core. */
 .socket {
   width: 26px;
   height: 26px;
