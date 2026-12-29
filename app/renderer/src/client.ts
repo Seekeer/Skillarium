@@ -60,6 +60,11 @@ export interface ProjectStatus {
 export interface SkillStatus {
   name: string;
   library: string;
+  /** Of its SKILL.md, in one line; null when it has none. */
+  description: string | null;
+  /** When it came to the library and changed last; null when the history does not say. */
+  added: string | null;
+  changed: string | null;
   /** What a project writes to get this very copy. */
   entry: string;
   /** This copy is the one linked globally. */
@@ -70,6 +75,13 @@ export interface SkillStatus {
   projects: string[];
   update: UpdatePolicy | null;
   global: GlobalChoice & { links: Record<string, LinkState> };
+}
+
+/** `projects skill`: SKILL.md with line feeds only. */
+export interface SkillText {
+  name: string;
+  id: string;
+  text: string;
 }
 
 export interface LibraryStatus {

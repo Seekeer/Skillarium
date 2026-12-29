@@ -2,7 +2,7 @@
 import assert from 'node:assert';
 import test from 'node:test';
 import {
-  INVOCATION, buildMatrix, cellOf, filterRows, moveLibrary, problems, sortRows, syncCaption, type Project, type Row, type Sort,
+  INVOCATION, buildMatrix, cellOf, dateCaption, explainEdit, filterRows, moveLibrary, problems, sortRows, syncCaption, type Project, type Row, type Sort,
 } from '../../renderer/src/model.ts';
 import type { Status } from '../../renderer/src/api.ts';
 
@@ -26,6 +26,25 @@ test('sorts copies by displayed values without mutating the source rows', () => 
     ['skill2', 'skill10', 'skill1']);
 });
 
+test('dates sort by the moment, an unknown one first, and read as a day', () => {
+  const rows = [
+    { name: 'late', added: '2026-05-01T01:00:00+03:00' },
+    { name: 'later', added: '2026-04-30T23:30:00Z' },
+    { name: 'unknown', added: null },
+  ] as unknown as Row[];
+  assert.deepStrictEqual(sortRows(rows, { column: 'added', direction: 'ascending' }).map((row) => row.name), ['unknown', 'late', 'later']);
+  assert.strictEqual(dateCaption('2026-05-01T12:00:00Z').text, '01.05.2026');
+  for (const none of [null, 'nonsense']) assert.strictEqual(dateCaption(none).text, '—');
+});
+
+test('a refused edit is explained in plain words', () => {
+  assert.match(explainEdit(['ERROR: Invalid skill a: SKILL.md needs frontmatter'], 'a'), /заголовка/);
+  assert.match(explainEdit(['ERROR: Invalid skill a: SKILL.md name must match the folder'], 'a'), /name: a/);
+  assert.match(explainEdit(['ERROR: Invalid skill a: SKILL.md needs a description'], 'a'), /description/);
+  assert.match(explainEdit(['ERROR: READ-ONLY: library format 2'], 'a'), /Обновите/);
+  assert.match(explainEdit(['ERROR: something else'], 'a'), /не изменился/);
+});
+
 // Two libraries: "shared" in both (team wins), "own" only in personal.
 function status(): Status {
   return {
@@ -39,12 +58,12 @@ function status(): Status {
     ],
     skills: [
       { name: 'shared', library: 'personal', entry: 'me/skills:shared', active: false, shadowedBy: 'team',
-        copies: ['team', 'personal'], preferred: false, projects: [], update: null, invocation: null,
+        copies: ['team', 'personal'], preferred: false, projects: [], update: null, description: null, added: null, changed: null, invocation: null,
         global: { ...global(), links: { 'C:\\home\\.agents\\skills\\shared': 'conflict' } } },
       { name: 'own', library: 'personal', entry: 'own', active: true, shadowedBy: null, copies: ['personal'],
-        preferred: false, projects: [], update: null, invocation: null, global: global() },
+        preferred: false, projects: [], update: null, description: null, added: null, changed: null, invocation: null, global: global() },
       { name: 'shared', library: 'team', entry: 'shared', active: true, shadowedBy: null, copies: ['team', 'personal'],
-        preferred: false, projects: [], update: null, invocation: null, global: global() },
+        preferred: false, projects: [], update: null, description: null, added: null, changed: null, invocation: null, global: global() },
     ],
     projects: [{
       path: 'C:\\work\\alpha', available: true, error: null,

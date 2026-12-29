@@ -125,6 +125,11 @@ pub fn skill_folder(repo: &str, name: &str) -> String {
     join(repo, &["skills", name])
 }
 
+/// Name and file of skills/<name>/<file>.
+pub fn skill_of(path: &str) -> Option<(&str, &str)> {
+    path.strip_prefix("skills/")?.split_once('/').filter(|(name, _)| is_skill_name(name))
+}
+
 /// Registered skills plus folders published by clients before server registration.
 pub fn library_names(repo: &str) -> Result<Vec<String>> {
     let mut names: BTreeSet<String> = Registry::read(repo)?.skills().keys().cloned().collect();
@@ -185,23 +190,25 @@ pub fn unquoted(value: &str) -> &str {
     value.trim().trim_matches(['"', '\''])
 }
 
+/// Lines of the leading --- block; None: there is none, or it never ends.
+pub fn frontmatter(text: &str) -> Option<Vec<&str>> {
+    let mut lines = crate::system::without_mark(text).split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line));
+    if lines.next() != Some("---") {
+        return None;
+    }
+    let mut header = Vec::new();
+    for line in lines {
+        if line == "---" {
+            return Some(header);
+        }
+        header.push(line);
+    }
+    None
+}
+
 /// Structure of the frontmatter only; the meaning of the instructions is not reviewed.
 pub fn check_skill_text(name: &str, text: &str) -> Result<()> {
-    let mut lines = crate::system::without_mark(text).split('\n').map(|line| line.strip_suffix('\r').unwrap_or(line));
-    let mut header = Vec::new();
-    let mut is_closed = false;
-    if lines.next() == Some("---") {
-        for line in lines {
-            if line == "---" {
-                is_closed = true;
-                break;
-            }
-            header.push(line);
-        }
-    }
-    if !is_closed {
-        fail!("Invalid skill {name}: SKILL.md needs frontmatter");
-    }
+    let Some(header) = frontmatter(text) else { fail!("Invalid skill {name}: SKILL.md needs frontmatter") };
     let field = |key: &str| header.iter().filter_map(|line| line.strip_prefix(key)).find(|value| !value.trim().is_empty());
     if field("name:").map(unquoted) != Some(name) {
         fail!("Invalid skill {name}: SKILL.md name must match the folder");

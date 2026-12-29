@@ -81,7 +81,12 @@ test.describe('Windows', () => {
     return ids[0];
   }, 120);
 
-  const stopped = () => until(() => { if (running().length) throw new Error('The app is still running.'); });
+  // The app lays out its engine before it has a window: a request to close that comes earlier is lost.
+  const stopped = () => until(() => {
+    const ids = running();
+    ids.forEach((id) => quit(id));
+    if (ids.length) throw new Error('The app is still running.');
+  });
   // An installation brings it back.
   const uninstaller = path.join(path.dirname(program), 'uninstall.exe');
   const reinstalled = () => until(() => fs.accessSync(uninstaller), 120);
@@ -134,7 +139,8 @@ test.describe('Windows', () => {
 
     execFileSync(uninstaller, ['/S']);
     await until(() => { if (fs.existsSync(path.dirname(program))) throw new Error('The app is still there.'); });
-    expect([installed(), shortcuts()]).toEqual(['', []]);
+    // The uninstaller deletes the folder first, then the shortcuts and the entry in the registry.
+    await expect.poll(() => [installed(), shortcuts()], { timeout: 60_000 }).toEqual(['', []]);
     // The folder of the old app is no place for the new one: the old uninstaller empties it.
     execFileSync(path.join(folder, `Skillarium-Setup-${OLD}.exe`), ['/S']);
     await until(() => fs.accessSync(path.join(oldFolder, 'Skillarium.exe')));

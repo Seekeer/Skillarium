@@ -15,6 +15,7 @@ use crate::git::{git, git_answer};
 use crate::library::{Registry, check_skill, format_status, git_path, is_automatic, is_local, is_skill_name, library_names, skill_folder};
 use crate::links::{AGENT_FOLDERS, LinkState, agent_link, create_link, global_links, link_state, link_target, remove_link};
 use crate::locks::{Lock, wait_for_lock};
+use crate::skills::{skill_dates, skill_description};
 use crate::sync::{add_exclude_line, link_skill, read_sync_status};
 use crate::system::{
     At, Failure, Output, Result, WINDOWS, canonical_path, covers, create_folder, exists, find_key, home_dir, is_file, is_folder, is_inside,
@@ -734,6 +735,7 @@ impl<'a> Bindings<'a> {
                 continue;
             }
             let updates = update_policies(&library.path);
+            let dates = skill_dates(&library.path);
             for name in &library.skills {
                 let winner = self.winner(name).unwrap_or(place);
                 let active = winner == place;
@@ -748,6 +750,9 @@ impl<'a> Bindings<'a> {
                 skills.push(json!({
                     "name": name,
                     "library": library.name,
+                    "description": skill_description(&library.path, name),
+                    "added": dates.get(name).and_then(|known| known.added.as_ref()),
+                    "changed": dates.get(name).and_then(|known| known.changed.as_ref()),
                     // What a project writes to get this very copy.
                     "entry": library.repo_id.as_ref().filter(|_| !active).map_or_else(|| name.clone(), |id| format!("{id}:{name}")),
                     "active": active,

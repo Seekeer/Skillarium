@@ -22,6 +22,9 @@ export interface Row {
   missing: string | null;
   global: GlobalAccess | null;
   update: UpdatePolicy | null;
+  description: string | null;
+  added: string | null;
+  changed: string | null;
   invocation: SkillRow['invocation'];
 }
 
@@ -32,7 +35,7 @@ export interface Matrix {
   multiple: boolean;
 }
 
-/** Column: skill, library, invocation, global, update or project:<path>. */
+/** Column: skill, library, added, changed, invocation, global, update or project:<path>. */
 export interface Sort {
   column: string;
   direction: 'ascending' | 'descending';
@@ -76,9 +79,9 @@ export function buildMatrix({ libraries, skills, projects }: Pick<Status, 'libra
     const index = libraries.findIndex((library) => library.name === name);
     return index < 0 ? libraries.length : index;
   };
-  const rows: Row[] = skills.map(({ name, library, entry, active, shadowedBy, copies, preferred, global, update, invocation }) => ({
+  const rows: Row[] = skills.map(({ name, library, entry, active, shadowedBy, copies, preferred, global, update, invocation, description, added, changed }) => ({
     key: `${library}|${name}`, name, library, entry, label: active ? name : `${name} (${library})`,
-    active, shadowedBy, copies, preferred, inLibrary: true, missing: null, global, update, invocation,
+    active, shadowedBy, copies, preferred, inLibrary: true, missing: null, global, update, invocation, description, added, changed,
   }));
   for (const project of projects) {
     for (const entry of project.skills) {
@@ -90,7 +93,7 @@ export function buildMatrix({ libraries, skills, projects }: Pick<Status, 'libra
         label: !qualified ? name : library === null ? entry.name : `${name} (${library})`,
         active: !qualified, shadowedBy: null, copies: [], preferred: false,
         inLibrary: false, missing: MISSING_TAG[entry.state] || 'нет в библиотеке', global: null, update: null,
-        invocation: null,
+        invocation: null, description: null, added: null, changed: null,
       });
     }
   }
@@ -111,6 +114,8 @@ export function sortRows(rows: Row[], sort: Sort, projects: Project[] = []): Row
     switch (sort.column) {
       case 'skill': return row.name;
       case 'library': return row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0]!);
+      // Offsets differ between machines: compare the moments, not the texts.
+      case 'added': case 'changed': return Date.parse(row[sort.column] ?? '') || 0;
       case 'invocation': return row.invocation || '';
       case 'global': return row.active && row.global ? Number(row.global.enabled) : -1;
       case 'update': return row.update ? Number(row.update.policy === 'auto') : -1;
@@ -163,6 +168,22 @@ export const INVOCATION: Record<NonNullable<Row['invocation']>, { text: string; 
   manual: { text: 'Только вручную', hint: 'Только командой /имя: в SKILL.md указано disable-model-invocation: true, агент скилл не видит.' },
   model: { text: 'Только сам', hint: 'Только агент: в SKILL.md указано user-invocable: false, в меню / скилла нет.' },
 };
+
+export function dateCaption(date: string | null): { text: string; hint: string } {
+  const when = new Date(date ?? '');
+  if (Number.isNaN(when.getTime())) return { text: '—', hint: 'В истории Git библиотеки этой даты нет' };
+  return { text: when.toLocaleDateString('ru-RU'), hint: when.toLocaleString('ru-RU') };
+}
+
+// Why the client refused an edited SKILL.md (check_skill_text and assert_writable in client/src/library.rs).
+export function explainEdit(messages: string[], name: string): string {
+  const text = messages.join('\n');
+  if (/needs frontmatter/.test(text)) return 'Не сохранено: файл должен начинаться с заголовка между двумя строками «---».';
+  if (/name must match/.test(text)) return `Не сохранено: в заголовке должно остаться «name: ${name}», как у папки скилла.`;
+  if (/needs a description/.test(text)) return 'Не сохранено: в заголовке должно быть непустое описание, «description: …».';
+  if (/READ-ONLY/.test(text)) return 'Не сохранено: библиотека новее этой версии Skillarium. Обновите приложение.';
+  return 'Не сохранено: файл не изменился.';
+}
 
 // Update policy of an external skill; pending: switched here, not yet merged into the library.
 export function policyCaption(update: UpdatePolicy): string {
