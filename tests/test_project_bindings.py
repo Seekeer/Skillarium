@@ -668,5 +668,85 @@ class ProjectBindingTests(unittest.TestCase):
         self.assert_global(True)
 
 
+    # 14 ----------------------------------------------------------------------
+    def edit(self, name, request, expected=0):
+        path = self.root / 'edit.json'
+        path.write_text(json.dumps(request, ensure_ascii=False), encoding='utf-8')
+        return self.projects('edit', name, path, expected=expected)
+
+    def show(self, name):
+        self.projects('skill', name)
+        return self.json_output()
+
+    def test_status_describes_skills_and_dates_them_by_the_history(self):
+        def commit_at(date, message):
+            self.env.update(GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date)
+            self.commit(self.library, message)
+        self.addCleanup(lambda: [self.env.pop(key, None) for key in ('GIT_AUTHOR_DATE', 'GIT_COMMITTER_DATE')])
+        self.add_library_skill(self.library, 'dated-skill')
+        commit_at('2030-01-02T03:04:05Z', 'Add')
+        folder = self.library / 'skills' / 'dated-skill'
+        (folder / 'заметки.md').write_text('more\n', encoding='utf-8')
+        commit_at('2030-02-03T04:05:06Z', 'Change')
+        row = self.skill_status('dated-skill')
+        self.assertEqual((row['description'], row['added'][:19], row['changed'][:19]),
+                         ('Test', '2030-01-02T03:04:05', '2030-02-03T04:05:06'))
+        # An edit that is not committed yet is the last change.
+        (folder / 'SKILL.md').write_text('No frontmatter\n')
+        os.utime(folder / 'SKILL.md', (1900000000, 1900000000))
+        row = self.skill_status('dated-skill')
+        self.assertEqual((row['description'], row['added'][:10], row['changed']), (None, '2030-01-02', '2030-03-17T17:46:40Z'))
+        # A skill that Git does not know yet, and one that is only registered.
+        shutil.copytree(self.library / 'skills' / SHARED, self.library / 'skills' / 'fresh-skill')
+        self.registry['skills']['ghost-skill'] = {'source': {'kind': 'local'}}
+        (self.library / 'sources.json').write_text(json.dumps(self.registry, indent=2) + '\n', newline='\n')
+        fresh, ghost = self.skill_status('fresh-skill'), self.skill_status('ghost-skill')
+        self.assertIsNone(fresh['added'])
+        self.assertIsNotNone(fresh['changed'])
+        self.assertEqual((ghost['description'], ghost['added'], ghost['changed']), (None, None, None))
+
+    def test_status_works_without_any_history(self):
+        shutil.copytree(self.library, self.root / 'plain', ignore=shutil.ignore_patterns('.git'))
+        self.library = self.root / 'plain'
+        self.git(self.library, 'init', '-b', 'main')
+        row = self.skill_status(SHARED)
+        self.assertEqual((row['description'], row['added']), ('Test', None))
+
+    def test_an_edit_is_saved_and_published(self):
+        self.hosting()
+        file = self.library / 'skills' / SHARED / 'SKILL.md'
+        shown = self.show(SHARED)
+        self.assertEqual(shown['text'].encode(), file.read_bytes())
+        text = shown['text'].replace('Body', 'Исправлено')
+        output = self.edit(SHARED, {'id': shown['id'], 'text': text})
+        self.assertEqual(self.json_output(), {'saved': True, 'published': True}, output)
+        self.assertEqual(file.read_bytes(), text.encode())
+        published = subprocess.run(['git', '-C', str(self.remote), 'show', f'main:skills/{SHARED}/SKILL.md'], env=self.env,
+                                   capture_output=True, check=True).stdout
+        self.assertEqual(published, text.encode())
+
+    def test_an_edit_that_cannot_be_saved_or_published_loses_nothing(self):
+        file = self.library / 'skills' / SHARED / 'SKILL.md'
+        file.write_bytes(file.read_bytes().replace(b'\n', b'\r\n'))
+        shown, before = self.show(SHARED), file.read_bytes()
+        self.assertNotIn('\r', shown['text'])
+        for text, reason in [('Text', 'needs frontmatter'), (shown['text'].replace(SHARED, OTHER), 'must match the folder')]:
+            self.assertIn(reason, self.edit(SHARED, {'id': shown['id'], 'text': text}, expected=1))
+        self.edit(SHARED, {'id': 'stale', 'text': shown['text']}, expected=5)
+        self.projects('skill', '../seed', expected=1)
+        self.assertEqual(file.read_bytes(), before)
+        # Nothing answers for the hosting here: the edit stays for the next synchronization.
+        text = shown['text'].replace('Body', 'Edited')
+        output = self.edit(SHARED, {'id': shown['id'], 'text': text})
+        self.assertEqual(self.json_output(), {'saved': True, 'published': False}, output)
+        self.assertEqual(file.read_bytes(), text.replace('\n', '\r\n').encode())
+        # A library of a newer format is only read.
+        config = self.library / 'agent-skills.json'
+        config.write_text(json.dumps({**json.loads(config.read_text()), 'format': 99}))
+        shown, before = self.show(SHARED), file.read_bytes()
+        self.assertIn('READ-ONLY', self.edit(SHARED, {'id': shown['id'], 'text': shown['text'] + 'more'}, expected=1))
+        self.assertEqual(file.read_bytes(), before)
+
+
 if __name__ == '__main__':
     unittest.main()

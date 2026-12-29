@@ -1,9 +1,9 @@
 // What the window may ask of the app (src-tauri/src/requests.rs), and the answers.
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Answer, ConfiguredLibrary, ConflictReport, ConflictResolution, StatusReport } from './client.ts';
+import type { Answer, ConfiguredLibrary, ConflictReport, ConflictResolution, SkillText, StatusReport } from './client.ts';
 
-export type { Answer, ConflictFile, ConflictReport, ConflictResolution, LibraryStatus } from './client.ts';
+export type { Answer, ConflictFile, ConflictReport, ConflictResolution, LibraryStatus, SkillText } from './client.ts';
 
 /** Which libraries the app works with. */
 export interface Selection {
@@ -80,6 +80,10 @@ export const api = {
   order: (names: string[]) => projects('order', ...names),
   disconnect: (name: string, force: boolean) => projects('disconnect', name, ...(force ? ['--force'] : [])),
   setPolicy: (skill: string, auto: boolean, library: string) => projectsIn(library, ['policy', skill, auto ? 'auto' : 'confirm']),
+  skill: (library: string, name: string) => projectsIn<SkillText>(library, ['skill', name]),
+  /** id: of the text that was shown. */
+  edit: (library: string, name: string, id: string, text: string) => (
+    projectsIn<{ published: boolean }>(library, ['edit', name, '-'], JSON.stringify({ id, text }))),
   conflicts: (library: string) => projectsIn<ConflictReport>(library, ['conflicts']),
   resolve: (library: string, request: ConflictResolution) => projectsIn(library, ['resolve', '-'], JSON.stringify(request)),
 

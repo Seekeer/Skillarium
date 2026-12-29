@@ -113,6 +113,65 @@ test('shows whether a skill starts by itself or only by its /name', async () => 
   await expect(manual).toHaveAttribute('title', /disable-model-invocation: true/);
 });
 
+test('describes and dates every skill, and saves an edit of its text', async () => {
+  const file = path.join(fixture.library, 'skills', SHARED, 'SKILL.md');
+  const about = `Что делает скилл. ${'Длинное пояснение. '.repeat(30)}`.trim();
+  fs.writeFileSync(file, `---\nname: ${SHARED}\ndescription: ${about}\n---\nBody\n`);
+  // Without a description and without history: nothing of the table breaks.
+  fs.mkdirSync(path.join(fixture.library, 'skills', 'bare-skill'));
+  fs.writeFileSync(path.join(fixture.library, 'skills', 'bare-skill', 'SKILL.md'), 'Body\n');
+  session = await launch(fixture);
+  const { page } = session;
+  const today = await page.evaluate(() => new Date().toLocaleDateString('ru-RU'));
+  await expect(row(page, SHARED).locator('.skill-about')).toHaveText(about);
+  expect((await row(page, SHARED).locator('.skill-about').boundingBox()).height).toBeLessThan(40);
+  await expect(row(page, SHARED).locator('.date-col')).toHaveText([today, today]);
+  await expect(row(page, 'bare-skill').locator('.skill-about')).toHaveText('Без описания');
+  await expect(row(page, 'bare-skill').locator('.date-col')).toHaveText(['—', today]);
+  await page.getByRole('button', { name: 'Добавлен' }).click();
+  await expect(page.locator('.matrix tbody .skill-name').first()).toHaveText('bare-skill');
+  fs.rmSync(path.join(fixture.library, 'skills', 'bare-skill'), { recursive: true });
+
+  const opener = page.getByRole('button', { name: `Открыть ${SHARED}` });
+  const dialog = page.getByRole('dialog', { name: SHARED });
+  const text = dialog.getByRole('textbox');
+  const save = dialog.getByRole('button', { name: 'Сохранить' });
+  await opener.click();
+  await expect(text).toHaveValue(fs.readFileSync(file, 'utf8'));
+  await expect(save).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+
+  // An unsaved edit is not lost by Escape; an invalid one is refused and stays in the window.
+  await opener.click();
+  await expect(text).toHaveValue(/Body/);
+  await text.fill('Без заголовка\n');
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('status')).toContainText('Правка не сохранена');
+  await dialog.getByRole('button', { name: 'Продолжить правку' }).click();
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('должен начинаться с заголовка');
+  await expect(text).toHaveValue('Без заголовка\n');
+
+  // A change behind the window is never overwritten.
+  const behind = `---\nname: ${SHARED}\ndescription: Test\n---\nBehind\n`;
+  fs.writeFileSync(file, behind);
+  const edited = behind.replace('Behind', 'Моя правка').replace('Test', 'Новое описание');
+  await text.fill(edited);
+  await save.click();
+  await expect(dialog.getByRole('alert')).toContainText('файл изменился');
+  expect(fs.readFileSync(file, 'utf8')).toBe(behind);
+  await dialog.getByRole('button', { name: 'Загрузить новую версию' }).click();
+  await expect(text).toHaveValue(behind);
+  await text.fill(edited);
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  expect(fs.readFileSync(file, 'utf8')).toBe(edited);
+  // The remote here is a folder without a hosting: the edit waits for a synchronization.
+  await expect(page.getByRole('alert')).toContainText('сохранён на этом компьютере');
+  await expect(row(page, SHARED).locator('.skill-about')).toHaveText('Новое описание');
+});
+
 test('connects a skill, asks on the last disconnect and shows global access separately', async () => {
   session = await launch(fixture);
   const { page } = session;
@@ -356,6 +415,13 @@ test('a library of a newer format is shown as read-only with an update check', a
   const { page } = session;
   const banner = page.getByTestId('read-only');
   await expect(banner).toContainText('формата 2');
+  await page.getByRole('button', { name: `Открыть ${SHARED}` }).click();
+  const dialog = page.getByRole('dialog', { name: SHARED });
+  await expect(dialog).toContainText('Только просмотр');
+  await expect(dialog.getByRole('textbox')).toHaveValue(/Body/);
+  await expect(dialog.getByRole('textbox')).not.toBeEditable();
+  await expect(dialog.getByRole('button', { name: 'Сохранить' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Закрыть' }).click();
   // A development run has no updater: the button is not offered.
   await expect(banner.getByRole('button', { name: 'Проверить обновление' })).toHaveCount(0);
 });

@@ -27,6 +27,7 @@ mod os;
 mod projects;
 mod proposals;
 mod schedule;
+mod skills;
 mod source;
 mod sync;
 mod system;

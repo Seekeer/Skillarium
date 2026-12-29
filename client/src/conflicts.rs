@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::bindings::Bindings;
 use crate::git::{Options, git, git_agrees, git_answer, git_bytes, try_git};
-use crate::library::{assert_writable, check_skill_text, git_as_service, in_worktree, is_skill_name};
+use crate::library::{assert_writable, check_skill_text, git_as_service, in_worktree, skill_of};
 use crate::proposals::unmerged_paths;
 use crate::sync::{CLIENT_TRAILER, assert_automatic_commits, commit_local_changes, fast_forward, has_origin, is_ancestor, publish_proposal};
 use crate::system::{At, Failure, Output, Result, create_folder, is_file, join, parent, read_text, remove_file, write_file};
@@ -54,11 +54,6 @@ fn object_id(repo: &str, revision: &str, file: &str) -> Result<Option<String>> {
 
 fn blob(output: &dyn Output, repo: &str, id: &str) -> Result<Vec<u8>> {
     git_bytes(output, repo, &["cat-file", "blob", id], Options::default())
-}
-
-/// skills/<name>/<rest>
-fn skill_of(file: &str) -> Option<(&str, &str)> {
-    file.strip_prefix("skills/")?.split_once('/').filter(|(name, _)| is_skill_name(name))
 }
 
 /// The local and shared heads when each has commits the other lacks.

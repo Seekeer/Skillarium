@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { api, type About, type Answer, type ConflictResolution, type LibraryStatus, type Selection, type Status, type UpdateState } from './api.ts';
+import { api, type About, type Answer, type ConflictResolution, type LibraryStatus, type Selection, type SkillText, type Status, type UpdateState } from './api.ts';
 import {
-  CELL_TEXT, INVOCATION, basename, buildMatrix, cellOf, checkedText, conflictSkills, filterRows, globalCaption, moveLibrary, parent,
+  CELL_TEXT, INVOCATION, basename, buildMatrix, cellOf, checkedText, conflictSkills, dateCaption, explainEdit, filterRows, globalCaption, moveLibrary, parent,
   policyCaption, problems, sortRows, syncCaption, updateSummary, type Project, type ProjectEntry, type Row, type Sort,
 } from './model.ts';
 import Resolver, { type Conflict } from './Resolver.tsx';
@@ -38,7 +38,7 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
 const focusable = (root: HTMLElement | null): HTMLElement[] => (
   [...root?.querySelectorAll<HTMLElement & { disabled?: boolean }>(FOCUSABLE) ?? []].filter((item) => !item.disabled));
 
-function Modal({ title, children, onCancel }: { title: string; children: ReactNode; onCancel: () => void }) {
+function Modal({ title, wide, children, onCancel }: { title: string; wide?: boolean; children: ReactNode; onCancel: () => void }) {
   const box = useRef<HTMLDivElement>(null);
   // Focus starts on an enabled control of the dialog and returns where it was on close.
   useEffect(() => {
@@ -69,7 +69,7 @@ function Modal({ title, children, onCancel }: { title: string; children: ReactNo
   }, [onCancel]);
   return (
     <div className="backdrop">
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={box}>
+      <div className={wide ? 'modal wide' : 'modal'} role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={box}>
         <h2 id="modal-title">{title}</h2>
         {children}
       </div>
@@ -95,6 +95,98 @@ function GlobalSwitch({ row, busy, onToggle }: SwitchProps) {
       <span className="global-caption">{globalCaption(row.global)}</span>
     </div>
   );
+}
+
+/** A skill whose text is open; it stays the same while the table behind is refreshed. */
+interface Editing {
+  name: string;
+  label: string;
+  /** Folder of its library. */
+  library: string;
+  external: boolean;
+  readOnly: boolean;
+}
+
+// Shows SKILL.md of a skill and saves an edit of it.
+function SkillEditor({ skill, onSaved, onClose }: { skill: Editing; onSaved: (published: boolean, messages: string[]) => void; onClose: () => void }) {
+  const { name, library } = skill;
+  const [shown, setShown] = useState<SkillText | null>(null);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [failure, setFailure] = useState<{ title: string; details: string[]; stale?: boolean } | null>(null);
+  const changed = shown !== null && text !== shown.text;
+
+  const load = useCallback(async () => {
+    const { code, json, messages } = await api.skill(library, name)
+      .catch((error: unknown) => ({ code: 1, json: null, messages: [reason(error)] }));
+    if (code !== 0 || !json) {
+      setFailure({ title: 'Не удалось прочитать SKILL.md этого скилла.', details: messages });
+      return;
+    }
+    setFailure(null);
+    setShown(json);
+    setText(json.text);
+  }, [library, name]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function save() {
+    if (!shown) return;
+    setSaving(true);
+    setFailure(null);
+    const { code, json, messages } = await api.edit(library, name, shown.id, text)
+      .catch((error: unknown) => ({ code: 1, json: null, messages: [reason(error)] }));
+    setSaving(false);
+    if (code === 0) onSaved(Boolean(json?.published), messages);
+    else if (code === 5) {
+      setFailure({ title: 'Не сохранено: файл изменился, пока он был открыт. Скопируйте свою правку и загрузите новую версию.', details: [], stale: true });
+    } else setFailure({ title: explainEdit(messages, name), details: messages });
+  }
+
+  // An edit is dropped only by the button that says so, never by Escape.
+  function cancel() {
+    if (saving) return;
+    if (leaving) setLeaving(false);
+    else if (changed) setLeaving(true);
+    else onClose();
+  }
+
+  return (
+    <Modal title={skill.label} wide onCancel={cancel}>
+      {skill.readOnly ? <p className="sub">Только просмотр: библиотека новее этой версии Skillarium. Обновите приложение, чтобы править скиллы.</p>
+        : skill.external && <p className="sub">Скилл из внешнего источника. Ваша правка сохранится как доработка и объединится с его обновлениями.</p>}
+      <textarea className="skill-text" aria-label={`Текст SKILL.md: ${skill.label}`} spellCheck={false} data-autofocus
+        readOnly={skill.readOnly || saving || !shown} value={text} onChange={(event) => setText(event.target.value)} />
+      {failure && (
+        <div className="notice error" role="alert">
+          <p>{failure.title}</p>
+          {failure.details.length > 0 && <pre>{failure.details.join('\n')}</pre>}
+          {failure.stale && <button type="button" className="quiet" onClick={() => load()}>Загрузить новую версию</button>}
+        </div>
+      )}
+      <div className="modal-actions">
+        {leaving ? (
+          <>
+            <span className="leaving" role="status">Правка не сохранена.</span>
+            <button type="button" className="danger" onClick={onClose}>Закрыть без сохранения</button>
+            <button type="button" className="primary" autoFocus onClick={() => setLeaving(false)}>Продолжить правку</button>
+          </>
+        ) : (
+          <>
+            <button type="button" className="quiet" disabled={saving} onClick={cancel}>Закрыть</button>
+            {!skill.readOnly && (
+              <button type="button" className="primary" disabled={!changed || saving} onClick={save}>{saving ? 'Сохраняю…' : 'Сохранить'}</button>
+            )}
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function DateCell({ date }: { date: string | null }) {
+  const { text, hint } = dateCaption(date);
+  return <td className="date-col" title={hint}>{text}</td>;
 }
 
 // Where a skill present in several libraries comes from: the linked copy may be reset to
@@ -447,6 +539,7 @@ export default function App() {
       {subtitle && <span className="sub">{subtitle}</span>}
     </button>
   );
+  const [editing, setEditing] = useState<Editing | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState<{ library: LibraryStatus; refused: string[] | null } | null>(null);
   // Stable, so update events re-rendering the open window do not move the focus.
@@ -580,6 +673,20 @@ export default function App() {
     setNotice({ tone: 'info', text: 'Библиотека подключена. Её скиллы с теми же именами, что в библиотеках выше, перекрыты; копию можно выбрать в таблице.' });
     setLibrary(await api.library());
   };
+  const open = (row: Row): void => setEditing({
+    name: row.name,
+    label: row.label,
+    library: folderOf(row.library),
+    external: row.update !== null,
+    readOnly: Boolean(libraries.find((item) => item.name === row.library)?.format?.readOnly),
+  });
+  const saved = ({ label }: Editing, published: boolean, messages: string[]): void => {
+    setEditing(null);
+    setNotice(published
+      ? { tone: 'info', text: `«${label}» сохранён. Правка отправлена в общую библиотеку и попадёт в неё после автоматических проверок.` }
+      : { tone: 'warn', text: `«${label}» сохранён на этом компьютере. В общую библиотеку правка отправится при следующей синхронизации.`, details: messages });
+    void refresh();
+  };
   const register = () => act('register', () => api.register(),
     (result) => report(result, 'Проект добавлен, но часть скиллов из его списка не подключена. Подробности ниже.'));
   const resolve = (path: string, request: ConflictResolution): void => {
@@ -681,6 +788,8 @@ export default function App() {
                 <tr>
                   <th scope="col" className="skill-col" aria-sort={sort.column === 'skill' ? sort.direction : undefined}>{sortHeader('skill', 'Скилл')}</th>
                   <th scope="col" className="library-col" aria-sort={sort.column === 'library' ? sort.direction : undefined}>{sortHeader('library', 'Библиотека')}</th>
+                  <th scope="col" className="date-col" aria-sort={sort.column === 'added' ? sort.direction : undefined}>{sortHeader('added', 'Добавлен')}</th>
+                  <th scope="col" className="date-col" aria-sort={sort.column === 'changed' ? sort.direction : undefined}>{sortHeader('changed', 'Изменён')}</th>
                   <th scope="col" className="invocation-col" aria-sort={sort.column === 'invocation' ? sort.direction : undefined}>{sortHeader('invocation', 'Запуск', 'агентом или /имя')}</th>
                   <th scope="col" className="global-col" aria-sort={sort.column === 'global' ? sort.direction : undefined}>{sortHeader('global', 'Глобально', 'в папках пользователя')}</th>
                   <th scope="col" className="global-col" aria-sort={sort.column === 'update' ? sort.direction : undefined}>{sortHeader('update', 'Обновлять автоматически', 'внешние скиллы')}</th>
@@ -701,10 +810,20 @@ export default function App() {
                 {shown.map((row) => (
                   <tr key={row.key} data-active={row.active} className={row.active ? undefined : 'shadowed'}>
                     <th scope="row" className="skill-col">
-                      <span className="skill-name">{row.name}</span>
-                      {row.missing && <span className="tag warn">{row.missing}</span>}
+                      <div className="skill-head">
+                        <span><span className="skill-name">{row.name}</span>
+                          {row.missing && <span className="tag warn">{row.missing}</span>}</span>
+                        {row.inLibrary && (
+                          <button type="button" className="quiet small" aria-label={`Открыть ${row.label}`}
+                            title="Посмотреть и исправить SKILL.md" onClick={() => open(row)}>Открыть</button>
+                        )}
+                      </div>
+                      {row.description ? <p className="skill-about" title={row.description}>{row.description}</p>
+                        : row.inLibrary && <p className="skill-about">Без описания</p>}
                     </th>
                     <td className="library-col">{row.library ?? (row.inLibrary ? '' : row.entry.split(':')[0])}</td>
+                    <DateCell date={row.added} />
+                    <DateCell date={row.changed} />
                     <td className="invocation-col">
                       {row.invocation && (
                         <span className="tag invocation" data-invocation={row.invocation} title={INVOCATION[row.invocation].hint}>
@@ -800,6 +919,9 @@ export default function App() {
 
       {resolving && <Resolver sync={multiple ? resolving : { ...resolving, title: '' }} onCancel={() => setResolving(null)}
         onApply={(request) => resolve(resolving.path, request)} />}
+
+      {editing && <SkillEditor skill={editing} onClose={() => setEditing(null)}
+        onSaved={(published, messages) => saved(editing, published, messages)} />}
 
       {settings && (
         <Settings library={library} libraries={libraries} update={update} onUpdate={setUpdate} onClose={closeSettings}
