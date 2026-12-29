@@ -1,4 +1,4 @@
-//! The locks shared with the clients before 1.0 and with the server's Python: the same files,
+//! The locks shared with the clients before 0.9.1 and with the server's Python: the same files,
 //! the same kind of lock (an exclusive open on Windows, flock on Linux).
 use std::fs::File;
 use std::time::{Duration, Instant};

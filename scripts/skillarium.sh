@@ -23,7 +23,7 @@ if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
 fi
 
 # From a pipe standard input is this script, so nothing below may read it.
-# An engine before 1.0 is Bash itself.
+# An engine before 0.9.1 is Bash itself.
 run() {
     local engine=$1
     shift

@@ -1,6 +1,6 @@
 //! Hourly runs: Task Scheduler on Windows, systemd user timers on Linux. Schedules call
 //! files of the installed engine through "current" (scripts/*.vbs, install.sh,
-//! scripts/skillarium.sh), the same ones as the clients before 1.0: a schedule survives
+//! scripts/skillarium.sh), the same ones as the clients before 0.9.1: a schedule survives
 //! updates and rollbacks in both directions.
 #[cfg(unix)]
 pub use linux::*;
@@ -117,7 +117,7 @@ mod tasks {
         }
     }
 
-    /// The same definition New-ScheduledTask* of PowerShell gave the clients before 1.0.
+    /// The same definition New-ScheduledTask* of PowerShell gave the clients before 0.9.1.
     fn create_task(name: &str, description: &str, action: &Action, delay_minutes: i64, limit_minutes: i64) -> Result<()> {
         let xml = format!(
             r#"<?xml version="1.0" encoding="UTF-16"?>

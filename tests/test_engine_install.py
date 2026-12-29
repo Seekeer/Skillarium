@@ -297,7 +297,7 @@ $bound = [ordered]@{ Library = $Library; Path = $Path; Name = $Name; NoApp = [bo
         values = ['C:\\My Skills\\', 'C:\\Token\\', '\\\\host\\my share\\\\', '', 'say "hi" now', 'a\\"b', 'two  spaces ', "it's", 'it’s', "'", '"',
                   '$HOME', '$(throw 1)', '`', '`"; exit 9; `"', "'; exit 9; '", '’; exit 9; ’', '; exit 9', '%PATH%', '100%', 'a & b | c > d', '@x', '-', '--force', '-5',
                   '-Name x', '-Name\nexit 9', 'line\nexit 9', '#', '(1)', '{1}']
-        for kind in ('before 1.0', 'new'):
+        for kind in ('before 0.9.1', 'new'):
             if kind == 'new':
                 client.stand_in(engine)
             for arguments in ([], ['status'], ['add', *values, '-Library', 'x']):

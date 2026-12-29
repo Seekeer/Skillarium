@@ -44,7 +44,7 @@ pub fn selection() -> Selection {
 
 // --- The settings of the app -------------------------------------------------------------------
 
-/// Where the app before 1.0 kept them.
+/// Where the app before 0.9.1 kept them.
 fn settings_file() -> String {
     join(&parent(&parent(&config_file())), &["Skillarium", "settings.json"])
 }

@@ -82,7 +82,7 @@ class FakeReleases:
                 (out / name).write_bytes(b'installer of ' + version.encode())
                 apps.append(out / name)
         files = self.files if files is None else files
-        # Engines before 1.0 had no built client to compare the format with.
+        # Engines before 0.9.1 had no built client to compare the format with.
         scripts = any(name == 'scripts/client.sh' for name, _, _ in files)
         with mock.patch.object(build_engine, 'supported_format', return_value=1) if scripts else contextlib.nullcontext():
             feed = build_engine.build(version, out, self.releases_url + '/download', apps=apps, files=files)
