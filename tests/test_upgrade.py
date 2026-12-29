@@ -158,7 +158,12 @@ class UpgradeTests(unittest.TestCase):
         self.check_sync('Edit under 1.0.0')
 
         # The app before 0.9.1 and the command keep working with the new engine and the old state.
-        self.assertEqual(self.app_status(), {**before, 'libraries': self.app_status()['libraries']})
+        # It ignores what the new engine tells about a skill in addition.
+        after = self.app_status()
+        for skill in after['skills']:
+            self.assertEqual(skill.pop('description'), 'Test skill')
+            self.assertTrue(skill.pop('added') and skill.pop('changed'))
+        self.assertEqual(after, {**before, 'libraries': after['libraries']})
         self.assertIn('Skillarium: 1.0.0 (stable)', self.skillarium('status'))
         self.assertIn('synced', self.skillarium('libraries'))
         self.assertIn('Up to date', self.skillarium('self-update'))

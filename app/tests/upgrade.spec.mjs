@@ -81,7 +81,12 @@ test.describe('Windows', () => {
     return ids[0];
   }, 120);
 
-  const stopped = () => until(() => { if (running().length) throw new Error('The app is still running.'); });
+  // The app lays out its engine before it has a window: a request to close that comes earlier is lost.
+  const stopped = () => until(() => {
+    const ids = running();
+    ids.forEach((id) => quit(id));
+    if (ids.length) throw new Error('The app is still running.');
+  });
   // An installation brings it back.
   const uninstaller = path.join(path.dirname(program), 'uninstall.exe');
   const reinstalled = () => until(() => fs.accessSync(uninstaller), 120);
