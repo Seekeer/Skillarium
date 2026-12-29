@@ -139,7 +139,8 @@ test.describe('Windows', () => {
 
     execFileSync(uninstaller, ['/S']);
     await until(() => { if (fs.existsSync(path.dirname(program))) throw new Error('The app is still there.'); });
-    expect([installed(), shortcuts()]).toEqual(['', []]);
+    // The uninstaller deletes the folder first, then the shortcuts and the entry in the registry.
+    await expect.poll(() => [installed(), shortcuts()], { timeout: 60_000 }).toEqual(['', []]);
     // The folder of the old app is no place for the new one: the old uninstaller empties it.
     execFileSync(path.join(folder, `Skillarium-Setup-${OLD}.exe`), ['/S']);
     await until(() => fs.accessSync(path.join(oldFolder, 'Skillarium.exe')));

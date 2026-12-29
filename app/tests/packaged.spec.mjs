@@ -155,7 +155,8 @@ test('Git does not get the libraries of the AppImage', async () => {
   const seen = path.join(fixture.root, 'seen');
   const folder = path.join(fixture.root, 'bin');
   for (const name of [seen, folder]) fs.mkdirSync(name);
-  fs.writeFileSync(path.join(folder, 'git'), `#!/bin/sh\nenv > "${seen}/$$"\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(folder, 'git'), `#!/bin/sh\nenv > "${folder}/$$" && mv "${folder}/$$" "${seen}/"\nexec /usr/bin/git "$@"\n`, { mode: 0o755 });
+  // Moved when complete: Git may still be starting while the test reads.
   const page = await start({ SKILLARIUM_LIBRARY: fixture.library, PATH: `${folder}:${process.env.PATH}` });
   expect(await page.evaluate(() => window.skills.status())).toMatchObject({ code: 0 });
   const environments = fs.readdirSync(seen).map((name) => fs.readFileSync(path.join(seen, name), 'utf8'));
