@@ -67,7 +67,13 @@ export async function start(program, env, options = {}) {
   }
 }
 
+/** Windows: closes the window of the app; with /F it ends the process instead. */
 export function quit(pid, ...force) {
+  if (!force.length) {
+    const script = path.join(appDir, 'tests', 'close-window.ps1');
+    execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Id', String(pid)], { stdio: ['ignore', 'ignore', 'inherit'] });
+    return;
+  }
   try { execFileSync('taskkill', ['/pid', String(pid), ...force], { stdio: 'ignore' }); } catch { /* it is gone */ }
 }
 
