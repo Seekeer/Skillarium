@@ -1,7 +1,7 @@
 """From the engines 0.2.3 and 0.9.0 to the client in Rust and back.
 
 The engines of tests/old_engine.py update themselves from local releases. After that nothing
-is called but the files schedules, the skillarium command and the app before 1.0 know, like on
+is called but the files schedules, the skillarium command and the app before 0.9.1 know, like on
 a user's machine.
 """
 import json
@@ -105,7 +105,7 @@ class UpgradeTests(unittest.TestCase):
 
     def scheduled(self, launcher, expected=0):
         """The action of the hourly task or timer: sync-hidden or update-hidden. It does not know
-        where Skillarium is installed but from its own path; only a client before 1.0 has to be told."""
+        where Skillarium is installed but from its own path; only a client before 0.9.1 has to be told."""
         environment = dict(self.lib.env)
         if (self.home / 'current' / client.PROGRAM).is_file():
             del environment['SKILLARIUM_HOME']
@@ -120,7 +120,7 @@ class UpgradeTests(unittest.TestCase):
         return self.run_command(['/usr/bin/bash', str(self.home / 'current' / 'scripts' / 'skillarium.sh'), 'self-update'], expected, environment)
 
     def app_status(self):
-        """What the app before 1.0 reads."""
+        """What the app before 0.9.1 reads."""
         self.script(self.home / 'current' / 'projects', *(['-Library'] if WINDOWS else ['--library']), self.clone, 'status')
         return json.loads([line for line in self.last_stdout.splitlines() if line.startswith('{')][-1])
 
@@ -157,7 +157,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertTrue(self.lib.installed('review-skill-updates').exists())
         self.check_sync('Edit under 1.0.0')
 
-        # The app before 1.0 and the command keep working with the new engine and the old state.
+        # The app before 0.9.1 and the command keep working with the new engine and the old state.
         self.assertEqual(self.app_status(), {**before, 'libraries': self.app_status()['libraries']})
         self.assertIn('Skillarium: 1.0.0 (stable)', self.skillarium('status'))
         self.assertIn('synced', self.skillarium('libraries'))
@@ -296,7 +296,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn('ERROR: Not a skill library: ' + str(self.home), self.skillarium('policy', '--library', str(self.home), 'a', 'auto', expected=1))
 
     def test_the_script_of_a_pre_release_installs_the_newest_release(self):
-        """releases/latest has an engine before 1.0 as long as there are only pre-releases of the new one."""
+        """releases/latest has an engine before 0.9.1 as long as there are only pre-releases of the new one."""
         self.publish_new('1.0.0-beta.1', prerelease=True)
         for name, arguments, version in (('new home', (), BRIDGE), ('beta home', ('-Channel' if WINDOWS else '--channel', 'beta'), '1.0.0-beta.1')):
             self.home = self.lib.root / name

@@ -118,7 +118,7 @@ pub fn start(app: &AppHandle) {
     let app = app.clone();
     thread::spawn(move || {
         clean();
-        // The downloads of the app before 1.0; its installer may still run until the next start.
+        // The downloads of the app before 0.9.1; its installer may still run until the next start.
         let _ = remove_tree(&join(&parent(&cache_dir()), &["agent-skills-app-updater"]));
         loop {
             check(&app);

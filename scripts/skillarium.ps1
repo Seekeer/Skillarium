@@ -60,7 +60,7 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, UIntPtr wP
     Write-Host "Added $Folder to the user PATH; new terminals find skillarium."
 }
 
-# A client of its own, or the scripts of an engine before 1.0.
+# A client of its own, or the scripts of an engine before 0.9.1.
 function Test-Engine {
     param([string]$Folder)
     return (Test-Path -LiteralPath (Join-Path $Folder $client)) -or (Test-Path -LiteralPath (Join-Path $Folder 'scripts\client.ps1'))
@@ -88,7 +88,7 @@ try {
         $start = @()
         $env:SKILLARIUM_ARGUMENTS = ConvertTo-Json -InputObject $arguments -Compress
     } else {
-        # An engine before 1.0 is PowerShell itself: names of parameters go to it as names, all the rest as literals.
+        # An engine before 0.9.1 is PowerShell itself: names of parameters go to it as names, all the rest as literals.
         $program = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
         $start = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command',
             '$command = $env:SKILLARIUM_ARGUMENTS; Remove-Item Env:SKILLARIUM_ARGUMENTS; Invoke-Expression $command; exit $LASTEXITCODE')

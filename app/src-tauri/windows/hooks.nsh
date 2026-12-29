@@ -11,7 +11,7 @@
 !define MUI_CUSTOMFUNCTION_GUIINIT PreparePages
 Function PreparePages
   !insertmacro PlaceApp
-  ; "Restart and update" of the app before 1.0 means no questions, only the progress: /P.
+  ; "Restart and update" of the app before 0.9.1 means no questions, only the progress: /P.
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "--updated" $1
@@ -24,7 +24,7 @@ Function PreparePages
   ${EndIf}
 FunctionEnd
 
-; The app before 1.0 was built by electron-builder, which knows it under this name.
+; The app before 0.9.1 was built by electron-builder, which knows it under this name.
 !define OLD_APP "Software\75c46918-6f2a-57ad-bfb0-fba28b17f238"
 Var OldAppFolder
 Var HadDesktopShortcut

@@ -1,7 +1,7 @@
 //! The machine: folders, messages, processes and small file helpers.
 //!
 //! Paths are text: they are stored in JSON files, compared and printed as text, the same way
-//! as the clients before 1.0 did it.
+//! as the clients before 0.9.1 did it.
 use std::cell::RefCell;
 use std::io::{self, Write};
 use std::path::{MAIN_SEPARATOR, Path};

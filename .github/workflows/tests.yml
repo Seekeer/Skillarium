@@ -38,7 +38,7 @@ jobs:
           file "dist/skillarium-$(uname -m)" | grep -E 'static(ally|-pie) linked'
       - name: Server, policy, migration and the client on Linux (real symlinks and flock)
         run: |
-          # jq, flock and curl are for the engines before 1.0 the update tests start from.
+          # jq, flock and curl are for the engines before 0.9.1 the update tests start from.
           command -v git jq curl flock
           git --version
           python3 tests/parallel.py

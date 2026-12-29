@@ -11,7 +11,7 @@ sources (client/build.py), each archive with those of its system. Output (in --o
   latest.json                         (the same for the clients before 0.9.0)
 
 App installers built before (release/build_app.py, --app) are listed in the feed as well, and
-in latest.yml and latest-linux.yml for the app before 1.0, which was made with Electron.
+in latest.yml and latest-linux.yml for the app before 0.9.1, which was made with Electron.
 
 Archives have no top-level folder: the installer unpacks them into
 versions/<version>/. A VERSION file is added at the root.
@@ -122,7 +122,7 @@ def entry(path, url):
 
 
 def electron_feed(version, path):
-    """What electron-updater of the app before 1.0 reads: that app becomes this one by itself."""
+    """What electron-updater of the app before 0.9.1 reads: that app becomes this one by itself."""
     digest = base64.b64encode(hashlib.sha512(path.read_bytes()).digest()).decode()
     return (f'version: {version}\nfiles:\n  - url: {path.name}\n    sha512: {digest}\n    size: {path.stat().st_size}\n'
             f'path: {path.name}\nsha512: {digest}\n')

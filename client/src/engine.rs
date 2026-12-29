@@ -1,6 +1,6 @@
 //! The installed engine: versions/<version> of each release and "current", a link that
 //! schedules and the skillarium command always go through. Two previous versions are kept
-//! for rollback. The layout and the state files are those of the versions before 1.0.
+//! for rollback. The layout and the state files are those of the versions before 0.9.1.
 use std::cmp::Ordering;
 use std::fs;
 use std::time::Duration;
@@ -175,7 +175,7 @@ pub fn client_program(engine: &str) -> String {
 
 /// Starts the client of an engine before that engine becomes current: a machine whose
 /// client is forbidden, damaged or missing could not even be rolled back. An engine before
-/// 1.0 is a set of scripts and always starts. False: it has none for this system, as the message says.
+/// 0.9.1 is a set of scripts and always starts. False: it has none for this system, as the message says.
 fn check_engine(output: &dyn Output, engine: &str) -> Result<bool> {
     let program = client_program(engine);
     let version = version_of(engine).unwrap_or_default();
@@ -390,7 +390,7 @@ fn place_version(home: &str, version: &str, fill: impl FnOnce(&str) -> Result<()
 fn install_command(output: &dyn Output, home: &str) -> Result<()> {
     if WINDOWS {
         let file = join(home, &["bin", "skillarium.cmd"]);
-        // The one of an engine before 1.0 works as well and may be running this very command:
+        // The one of an engine before 0.9.1 works as well and may be running this very command:
         // cmd.exe reads a batch file line by line and would go on in the middle of another one.
         if is_file(&file) {
             return Ok(());
@@ -402,7 +402,7 @@ fn install_command(output: &dyn Output, home: &str) -> Result<()> {
             setlocal\n\
             for %%I in (\"%~dp0..\") do set \"SKILLARIUM_HOME=%%~fI\"\n\
             if exist \"%SKILLARIUM_HOME%\\current\\client\\dist\\skillarium.exe\" goto client\n\
-            rem An engine before 1.0, after a rollback.\n\
+            rem An engine before 0.9.1, after a rollback.\n\
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%SKILLARIUM_HOME%\\current\\scripts\\skillarium.ps1\" %*\n\
             exit /b %errorlevel%\n\
             :client\n\
@@ -571,7 +571,7 @@ mod tests {
         }
     }
 
-    /// An engine before 1.0: scripts and no program.
+    /// An engine before 0.9.1: scripts and no program.
     fn bundle(version: &str) -> Vec<ArchiveFile> {
         let file = |name: &str| ArchiveFile { name: name.into(), kind: Kind::File, executable: false, data: format!("{version}\n").into_bytes() };
         ["scripts/client.ps1", "scripts/client.sh", "VERSION"].map(file).into()

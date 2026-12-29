@@ -4,7 +4,7 @@ name: Release
 # suite: the app installers (NSIS for Windows, AppImage for Linux), the engine archives with
 # the clients built on their systems, the bootstrap scripts skillarium.sh / skillarium.ps1 and
 # the feed read by the app and `skillarium self-update` (feed.json; latest.json for the clients
-# before 0.9.0, latest*.yml for the app before 1.0; see release/build_engine.py). A version
+# before 0.9.0, latest*.yml for the app before 0.9.1; see release/build_engine.py). A version
 # with a suffix (1.2.0-beta.1) is a pre-release: the beta channel.
 on:
   push:
