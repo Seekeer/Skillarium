@@ -40,7 +40,8 @@ ureq = { version = "3.6", default-features = false, features = ["rustls", "platf
 
 [profile.release]
 opt-level = "s"
-lto = true
-codegen-units = 1
+# lto = true with one unit saves 2% of the installer and takes twice as long.
+lto = "thin"
+codegen-units = 16
 panic = "abort"
 strip = true

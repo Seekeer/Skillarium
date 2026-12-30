@@ -23,6 +23,7 @@ custom-protocol = ["tauri/custom-protocol"]
 # A panic of a call must not end the app: no panic = "abort" as in the client.
 [profile.release]
 opt-level = "s"
-lto = true
-codegen-units = 1
+# lto = true with one unit saves 2% of the installer and takes twice as long.
+lto = "thin"
+codegen-units = 16
 strip = true
