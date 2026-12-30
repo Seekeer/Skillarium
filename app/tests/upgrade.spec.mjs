@@ -39,10 +39,13 @@ test.beforeEach(() => { fixture = makeFixture(); });
 test.afterEach(() => remove(fixture.root));
 
 async function download(name) {
-  const answer = await fetch(`https://github.com/Seekeer/Skillarium/releases/download/v${OLD}/${name}`);
-  expect(answer.ok).toBe(true);
   const target = path.join(folder, name);
-  fs.writeFileSync(target, Buffer.from(await answer.arrayBuffer()), { mode: 0o755 });
+  // GitHub sometimes answers with an error, and a release would have to start again.
+  await until(async () => {
+    const answer = await fetch(`https://github.com/Seekeer/Skillarium/releases/download/v${OLD}/${name}`, { signal: AbortSignal.timeout(60_000) });
+    if (!answer.ok) throw new Error(`${answer.status} ${answer.statusText}: ${answer.url.split('?')[0]}`);
+    fs.writeFileSync(target, Buffer.from(await answer.arrayBuffer()), { mode: 0o755 });
+  }, 120);
   return target;
 }
 
