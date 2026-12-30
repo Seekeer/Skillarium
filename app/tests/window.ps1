@@ -55,10 +55,12 @@ public static class AppWindow {
     if (action == "open") PostMessage(tray, WM_COMMAND, (IntPtr)OPEN, IntPtr.Zero);
     var icon = new Icon { Window = tray, Id = ICON };
     icon.Size = Marshal.SizeOf(icon);
-    Rect rect;
+    var rect = new Rect();
     var state = !IsWindowVisible(window) ? "hidden" : IsIconic(window) ? "minimized" : "shown";
-    // S_OK next to the clock, S_FALSE behind the arrow, an error without an icon.
-    return tray != IntPtr.Zero && Shell_NotifyIconGetRect(ref icon, out rect) >= 0 ? state + " icon" : state;
+    // About a hidden icon Windows 10 answers with an error, Windows 11 with an empty place. Behind
+    // the arrow an icon has the place of the arrow.
+    var seen = tray != IntPtr.Zero && Shell_NotifyIconGetRect(ref icon, out rect) >= 0 && rect.Right > rect.Left;
+    return seen ? state + " icon" : state;
   }
 }
 '@
