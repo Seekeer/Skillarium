@@ -1,5 +1,6 @@
 # Does with the window of the app what a person does, and prints what is left of it on the screen:
-# shown, maximized, minimized or hidden, and "icon" when its icon is next to the clock or behind the arrow.
+# shown, maximized, minimized or hidden, and "icon" when its icon is next to the clock or behind the
+# arrow; "perhaps icon" when Windows does not tell.
 param([Parameter(Mandatory)][int]$Id, [ValidateSet('look', 'close', 'minimize', 'maximize', 'open')][string]$Do = 'look')
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -58,10 +59,11 @@ public static class AppWindow {
     icon.Size = Marshal.SizeOf(icon);
     var rect = new Rect();
     var state = !IsWindowVisible(window) ? "hidden" : IsIconic(window) ? "minimized" : IsZoomed(window) ? "maximized" : "shown";
-    // About a hidden icon Windows 10 answers with an error, Windows 11 with an empty place. Behind
-    // the arrow an icon has the place of the arrow.
-    var seen = tray != IntPtr.Zero && Shell_NotifyIconGetRect(ref icon, out rect) >= 0 && rect.Right > rect.Left;
-    return seen ? state + " icon" : state;
+    // Windows 11 has a place for an icon on the screen and an empty one for a hidden icon. Windows 10
+    // answers S_FALSE and the place of the arrow for both while the arrow is closed.
+    var answer = tray == IntPtr.Zero ? -1 : Shell_NotifyIconGetRect(ref icon, out rect);
+    if (answer < 0 || rect.Right <= rect.Left) return state;
+    return answer == 0 ? state + " icon" : state + " perhaps icon";
   }
 }
 '@

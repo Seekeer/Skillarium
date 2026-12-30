@@ -410,26 +410,27 @@ test('a command that runs when the window is closed comes to its end', async () 
 test('a minimized window goes to an icon next to the clock and comes back from it', async () => {
   session = await launch(fixture);
   const { page, pid, gone } = session;
-  const seen = (state) => expect.poll(() => onScreen(pid)).toBe(state);
-  await seen('shown');
+  const seen = (state) => expect.poll(() => onScreen(pid)).toMatch(state);
+  const inTray = /^hidden (perhaps )?icon$/;
+  await seen(/^shown( perhaps icon)?$/);
   onScreen(pid, 'minimize');
-  await seen('hidden icon');
+  await seen(inTray);
   onScreen(pid, 'open');
-  await seen('shown');
+  await seen(/^shown( perhaps icon)?$/);
   // The page is drawn and answers again.
   await page.getByRole('button', { name: 'Скилл', exact: true }).click();
   await expect(page.locator('thead .skill-col')).toHaveAttribute('aria-sort', 'descending');
 
   // A maximized window comes back maximized, and the same icon serves again.
   onScreen(pid, 'maximize');
-  await seen('maximized');
+  await seen(/^maximized( perhaps icon)?$/);
   onScreen(pid, 'minimize');
-  await seen('hidden icon');
+  await seen(inTray);
   onScreen(pid, 'open');
-  await seen('maximized');
+  await seen(/^maximized( perhaps icon)?$/);
 
   onScreen(pid, 'minimize');
-  await seen('hidden icon');
+  await seen(inTray);
   quit(pid);
   await gone;
 });
