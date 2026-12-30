@@ -1,5 +1,5 @@
 # Does with the window of the app what a person does, and prints what is left of it on the screen:
-# shown, minimized or hidden, and "icon" when its icon is next to the clock or behind the arrow.
+# shown, maximized, minimized or hidden, and "icon" when its icon is next to the clock or behind the arrow.
 param([Parameter(Mandatory)][int]$Id, [ValidateSet('look', 'close', 'minimize', 'maximize', 'open')][string]$Do = 'look')
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'
@@ -17,6 +17,7 @@ public static class AppWindow {
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr window);
   [DllImport("shell32.dll")] static extern int Shell_NotifyIconGetRect(ref Icon icon, out Rect rect);
   const uint WM_CLOSE = 0x10, WM_COMMAND = 0x111, WM_SYSCOMMAND = 0x112;
   const int SC_MINIMIZE = 0xF020, SC_MAXIMIZE = 0xF030;
@@ -56,7 +57,7 @@ public static class AppWindow {
     var icon = new Icon { Window = tray, Id = ICON };
     icon.Size = Marshal.SizeOf(icon);
     var rect = new Rect();
-    var state = !IsWindowVisible(window) ? "hidden" : IsIconic(window) ? "minimized" : "shown";
+    var state = !IsWindowVisible(window) ? "hidden" : IsIconic(window) ? "minimized" : IsZoomed(window) ? "maximized" : "shown";
     // About a hidden icon Windows 10 answers with an error, Windows 11 with an empty place. Behind
     // the arrow an icon has the place of the arrow.
     var seen = tray != IntPtr.Zero && Shell_NotifyIconGetRect(ref icon, out rect) >= 0 && rect.Right > rect.Left;

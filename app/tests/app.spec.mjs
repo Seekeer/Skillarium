@@ -411,7 +411,6 @@ test('a minimized window goes to an icon next to the clock and comes back from i
   session = await launch(fixture);
   const { page, pid, gone } = session;
   const seen = (state) => expect.poll(() => onScreen(pid)).toBe(state);
-  const width = () => page.evaluate(() => window.outerWidth);
   await seen('shown');
   onScreen(pid, 'minimize');
   await seen('hidden icon');
@@ -421,16 +420,13 @@ test('a minimized window goes to an icon next to the clock and comes back from i
   await page.getByRole('button', { name: 'Скилл', exact: true }).click();
   await expect(page.locator('thead .skill-col')).toHaveAttribute('aria-sort', 'descending');
 
-  // A maximized window comes back as large as it was, and the same icon serves again.
-  const normal = await width();
+  // A maximized window comes back maximized, and the same icon serves again.
   onScreen(pid, 'maximize');
-  await expect.poll(width).toBeGreaterThan(normal);
-  const maximized = await width();
+  await seen('maximized');
   onScreen(pid, 'minimize');
   await seen('hidden icon');
   onScreen(pid, 'open');
-  await seen('shown');
-  await expect.poll(width).toBe(maximized);
+  await seen('maximized');
 
   onScreen(pid, 'minimize');
   await seen('hidden icon');
