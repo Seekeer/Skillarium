@@ -1,0 +1,17 @@
+name: Dependencies
+
+# New dependencies, compilers or test jobs in main: every test on every system. It also stores
+# what these jobs have compiled: a release runs on a tag, which reads the caches of main only.
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/Cargo.lock'
+      - '**/Cargo.toml'
+      - '**/rust-toolchain.toml'
+      - '**/.cargo/config.toml'
+      - .github/workflows/tests.yml
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml

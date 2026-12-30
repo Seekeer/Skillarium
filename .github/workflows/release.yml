@@ -1,9 +1,9 @@
 name: Release
 
-# A tag v<version> (matching app/package.json) publishes, after the full test
-# suite: the app installers (NSIS for Windows, AppImage for Linux), the engine archives with
-# the clients built on their systems, the bootstrap scripts skillarium.sh / skillarium.ps1 and
-# the feed read by the app and `skillarium self-update` (feed.json; latest.json for the clients
+# A tag v<version> (matching app/package.json) runs every test (tests.yml) and publishes the
+# very files that passed them: the app installers (NSIS for Windows, AppImage for Linux), the
+# engine archives with the clients built on their systems, the bootstrap scripts skillarium.sh /
+# skillarium.ps1 and the feed read by the app and `skillarium self-update` (feed.json; latest.json for the clients
 # before 0.9.0, latest*.yml for the app before 0.9.1; see release/build_engine.py). A version
 # with a suffix (1.2.0-beta.1) is a pre-release: the beta channel.
 on:
@@ -48,73 +48,8 @@ jobs:
     with:
       ref: ${{ needs.resolve.outputs.sha }}
 
-  client:
-    needs: resolve
-    strategy:
-      matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.resolve.outputs.sha }}
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - name: Static programs need the C library of musl
-        if: runner.os == 'Linux'
-        working-directory: client
-        run: |
-          sudo apt-get install -y -q musl-tools
-          rustup target add "$(uname -m)-unknown-linux-musl"
-      - run: python client/build.py
-      - uses: actions/upload-artifact@v7
-        with:
-          name: client-${{ matrix.os }}
-          if-no-files-found: error
-          path: client/dist/skillarium*
-
-  app:
-    needs: [resolve, tests, client]
-    strategy:
-      matrix:
-        # The oldest Ubuntu with WebKitGTK 4.1: an AppImage needs the glibc it was built with.
-        os: [windows-latest, ubuntu-22.04]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.resolve.outputs.sha }}
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - uses: actions/download-artifact@v8
-        with:
-          path: client/dist
-          pattern: client-*
-          merge-multiple: true
-      - name: WebKitGTK
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev librsvg2-dev patchelf
-      - run: npm ci
-        working-directory: app
-      - name: Build the installer with the engine of this release
-        run: python release/build_app.py
-      - uses: actions/upload-artifact@v7
-        with:
-          name: app-${{ runner.os }}
-          if-no-files-found: error
-          path: app/dist-app/*
-
   publish:
-    needs: [resolve, client, app]
+    needs: [resolve, tests]
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: ${{ needs.resolve.outputs.tag }}

@@ -1,5 +1,11 @@
 name: Tests
 
+# A pull request and main: Linux x64 only. A release (release.yml) and "Run workflow" on a branch:
+# every system, and what a release publishes. Each file is built once, tested and published as it is:
+#
+#   client ─┬─ linux, windows          the client and the server
+#           ├─ checks, window          the window and the program of the app, in quick builds
+#           └─ installer               the app of a release
 on:
   push:
     branches: [main]
@@ -12,20 +18,65 @@ on:
         required: false
         type: string
         default: ''
+      full:
+        description: Every system, not only Linux x64
+        required: false
+        type: boolean
+        default: true
+
+env:
+  # A tag reads the caches of main only, so those of tags and pull requests would be of no use.
+  SAVE_CACHE: ${{ github.event_name != 'pull_request' && github.ref_type != 'tag' }}
 
 jobs:
+  client:
+    if: inputs.full || github.event_name == 'workflow_dispatch'
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client
+          shared-key: client-${{ matrix.os }}
+          save-if: ${{ env.SAVE_CACHE }}
+      - name: Static programs need the C library of musl
+        if: runner.os == 'Linux'
+        working-directory: client
+        run: |
+          sudo apt-get install -y -q musl-tools
+          rustup target add "$(uname -m)-unknown-linux-musl"
+      - run: python client/build.py
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: client-${{ matrix.os }}
+          if-no-files-found: error
+          path: client/dist/skillarium*
+
   linux:
+    needs: client
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
+        os: ${{ fromJSON((inputs.full || github.event_name == 'workflow_dispatch') && '["ubuntu-latest", "ubuntu-24.04-arm"]' || '["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           ref: ${{ inputs.ref || github.sha }}
-      - name: Client checks, unit tests and program
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client
+          shared-key: linux-${{ matrix.os }}
+          save-if: ${{ env.SAVE_CACHE }}
+      - name: Client checks and unit tests
         working-directory: client
         run: |
           sudo apt-get install -y -q musl-tools
@@ -33,22 +84,48 @@ jobs:
           rustup target add "$target"
           cargo clippy --locked --all-targets --target "$target" -- -D warnings
           cargo test --locked --target "$target"
-          python3 build.py
+      - uses: actions/download-artifact@v8
+        if: needs.client.result == 'success'
+        with:
+          name: client-${{ matrix.os }}
+          path: client/dist
+      - name: Client program
+        env:
+          BUILT: ${{ needs.client.result == 'success' }}
+        run: |
+          # The tests build a client older than its sources again, and an artifact has no executable bit.
+          if "$BUILT"; then chmod +x client/dist/*; touch client/dist/*; else python3 client/build.py; fi
           # Nothing of the system is needed to run it.
-          file "dist/skillarium-$(uname -m)" | grep -E 'static(ally|-pie) linked'
+          file "client/dist/skillarium-$(uname -m)" | grep -E 'static(ally|-pie) linked'
       - name: Server, policy, migration and the client on Linux (real symlinks and flock)
         run: |
           # jq, flock and curl are for the engines before 0.9.1 the update tests start from.
           command -v git jq curl flock
           git --version
           python3 tests/parallel.py
+      - uses: actions/setup-node@v7
+        if: needs.client.result != 'success'
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Window types and unit tests
+        # Without the other systems nothing else looks at the window of the app.
+        if: needs.client.result != 'success'
+        working-directory: app
+        run: |
+          npm ci
+          npm run check
+          node --test "tests/unit/*.test.ts"
+          npx vite build
 
   windows:
-    # Git starts slowly here: two machines share the tests.
+    # Git starts slowly here: several machines share the tests.
+    needs: client
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -57,36 +134,130 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - uses: actions/download-artifact@v8
+        with:
+          name: client-windows-latest
+          path: client/dist
+      - name: Server, policy and the client on Windows with real junctions
+        # Not pwsh: the engine 0.2.3 of the update tests loses commands under its module path.
+        shell: powershell
+        run: |
+          # The disk of the system is the slower one.
+          $env:TEMP = $env:TMP = (New-Item -Force -ItemType Directory D:\t).FullName
+          # The tests build a client older than its sources again.
+          (Get-Item client/dist/skillarium.exe).LastWriteTime = Get-Date
+          python tests/parallel.py --part ${{ matrix.part }}/6
+          exit $LASTEXITCODE
+
+  checks:
+    needs: client
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            app/src-tauri
+            client
+          shared-key: checks-${{ matrix.os }}
+          save-if: ${{ env.SAVE_CACHE }}
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libwebkit2gtk-4.1-dev librsvg2-dev
+      - uses: actions/download-artifact@v8
+        with:
+          name: client-${{ runner.os == 'Windows' && 'windows-latest' || 'ubuntu-latest' }}
+          path: client/dist
+      - name: Window types and unit tests
+        working-directory: app
+        run: |
+          npm ci
+          npm run check
+          node --test "tests/unit/*.test.ts"
+          npx vite build
+      - name: App checks and unit tests
+        working-directory: app/src-tauri
+        shell: bash
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
       - name: Client checks and unit tests
-        if: matrix.part == 1
+        # Linux has its own job for the client.
+        if: runner.os == 'Windows'
         working-directory: client
         shell: bash
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-      - name: Client program
-        run: python client/build.py
-      - name: Server, policy and the client on Windows with real junctions
-        # Not pwsh: the engine 0.2.3 of the update tests loses commands under its module path.
-        shell: powershell
-        run: |
-          python tests/parallel.py --part ${{ matrix.part }}/2
-          exit $LASTEXITCODE
       - name: Native junctions and Task Scheduler
-        if: matrix.part == 1
+        if: runner.os == 'Windows'
         shell: powershell
         run: ./tests/windows_native.ps1
       - name: Hidden console and actual scheduled execution
-        if: matrix.part == 1
+        if: runner.os == 'Windows'
         shell: powershell
         run: ./tests/verify-windows.ps1
 
-  app:
+  window:
+    needs: client
+    runs-on: windows-latest
+    env:
+      # The quick build: this program has no engine and is never published.
+      CARGO_PROFILE_RELEASE_LTO: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+          shared-key: window
+          save-if: ${{ env.SAVE_CACHE }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: client-windows-latest
+          path: client/dist
+      - name: The debugging port of the window
+        # WebView2 takes it from the environment, but not as administrator, as everything runs here.
+        shell: powershell
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty $key -Name Skillarium.exe -Value '--remote-debugging-port=0' | Out-Null
+      - name: Window tests
+        working-directory: app
+        shell: bash
+        run: |
+          npm ci
+          npx vite build
+          npx tauri build --no-bundle
+          npx playwright test
+
+  installer:
+    needs: client
     strategy:
       fail-fast: false
       matrix:
         # The oldest Ubuntu with WebKitGTK 4.1: an AppImage needs the glibc it was built with.
-        os: [ubuntu-22.04, windows-latest]
+        os: [windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -103,29 +274,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: app/src-tauri
-      - name: Linux packages
+          shared-key: installer-${{ matrix.os }}
+          save-if: ${{ env.SAVE_CACHE }}
+      - name: WebKitGTK, its driver and a screen
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          # WebKitGTK and its driver for the app, the C library of musl for the static client.
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev librsvg2-dev patchelf webkit2gtk-driver xvfb musl-tools
-          cd client && rustup target add x86_64-unknown-linux-musl
-      - name: Client of the engine
-        run: python client/build.py
-      - name: Window types and unit tests
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev librsvg2-dev patchelf webkit2gtk-driver xvfb
+      - uses: actions/download-artifact@v8
+        with:
+          name: client-${{ runner.os == 'Windows' && 'windows-latest' || 'ubuntu-latest' }}
+          path: client/dist
+      - run: npm ci
         working-directory: app
-        run: |
-          npm ci
-          npm run check
-          node --test "tests/unit/*.test.ts"
-          npx vite build
-      - name: App checks and unit tests
-        working-directory: app/src-tauri
-        run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
       - name: The app of a release
         run: python release/build_app.py
+      - uses: actions/upload-artifact@v7
+        with:
+          # Published only when every test of this run has passed.
+          name: app-${{ runner.os }}
+          if-no-files-found: error
+          path: app/dist-app/*
       - name: The debugging port of the window
         # WebView2 takes it from the environment, but not as administrator, as everything runs here.
         if: runner.os == 'Windows'
@@ -139,8 +308,13 @@ jobs:
         shell: bash
         env:
           SKILLARIUM_REAL_INSTALL: '1'
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npx playwright test --config playwright.packaged.config.mjs
-      - name: Window tests
-        if: runner.os == 'Windows'
-        working-directory: app
-        run: npx tauri build --no-bundle && npx playwright test
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            # An artifact has no executable bit.
+            chmod +x ../client/dist/*
+            # The bus of this machine has no desktop behind it: every window would wait 25 seconds for its answer.
+            export DBUS_SESSION_BUS_ADDRESS=disabled:
+            xvfb-run -a npx playwright test --config playwright.packaged.config.mjs
+          else
+            npx playwright test --config playwright.packaged.config.mjs
+          fi
