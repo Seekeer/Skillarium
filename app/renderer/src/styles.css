@@ -1,14 +1,18 @@
 /* A patch bay: skills are rows, projects are columns, every cell is a socket.
-   Skillarium palette: indigo ground, turquoise accent, lavender ring. The icon adds violet and amber. */
+   The palette is the one of the icon: violet ground, amber cartridge, turquoise socket, indigo outlines.
+   Violet is what can be pressed or is on. Amber is only for the brand bar: near the board it reads as a warning. */
 :root {
   --paper: #f4f5fb;
   --panel: #ffffff;
   --ink: #1e1b4b;
   --muted: #5a5880;
   --line: #d9dcf0;
-  --wire: #26777c;
-  --wire-soft: #e8f5f6;
-  --accent: #6cc4c9;
+  --wire: #5750d9;
+  --wire-dark: #453ebf;
+  --wire-soft: #eeedff;
+  --amber: #f7b940;
+  --socket: #6cc4c9;
+  --ok: #26777c;
   --ring: #e0e4ff;
   --band: #eceefb;
   --warn: #b4540a;
@@ -46,8 +50,8 @@ button:disabled { cursor: default; opacity: 0.55; }
   border: 1px solid transparent;
   font-weight: 500;
 }
-.primary { background: var(--ink); color: #fff; }
-.primary:hover:not(:disabled) { background: #2c2870; }
+.primary { background: var(--wire); color: #fff; }
+.primary:hover:not(:disabled) { background: var(--wire-dark); }
 .danger { background: var(--danger); color: #fff; }
 .quiet { background: transparent; border-color: var(--line); }
 .quiet:hover:not(:disabled) { background: var(--panel); }
@@ -55,14 +59,14 @@ button:disabled { cursor: default; opacity: 0.55; }
 
 .shell { display: flex; flex-direction: column; height: 100%; }
 
-/* The brand bar: indigo ground, lavender text, turquoise accent; the violet icon stands out on it. */
+/* The brand bar has the ground of the icon, so the cartridges stand on the bar itself. */
 .topbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 16px;
   padding: 14px 24px;
-  background: var(--ink);
+  background: var(--wire);
   color: var(--ring);
 }
 .title { display: flex; align-items: center; gap: 14px; min-width: 0; }
@@ -70,20 +74,20 @@ button:disabled { cursor: default; opacity: 0.55; }
 .title-text { min-width: 0; }
 .wordmark { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .wordmark h1 { font: 700 22px/1.1 var(--display); letter-spacing: -0.01em; color: #fff; }
-.wordmark h1 span { color: var(--accent); }
-.section { font-size: 14px; color: #b9bce0; }
-.library { margin: 4px 0 0; color: #b9bce0; display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 13px; }
+.wordmark h1 span { color: var(--amber); }
+.section { font-size: 14px; }
+.library { margin: 4px 0 0; display: flex; gap: 8px; align-items: center; min-width: 0; font-size: 13px; }
 .library span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 48vw; font-family: var(--mono); font-size: 12px; }
-.topbar .quiet { border-color: rgba(224, 228, 255, 0.35); color: var(--ring); }
-.topbar .quiet:hover:not(:disabled) { background: rgba(224, 228, 255, 0.1); }
-.topbar .primary { background: var(--accent); color: var(--ink); }
-.topbar .primary:hover:not(:disabled) { background: #8ad3d7; }
-.topbar :focus-visible { outline-color: var(--accent); }
+.topbar .quiet { border-color: rgba(224, 228, 255, 0.5); color: var(--ring); }
+.topbar .quiet:hover:not(:disabled) { background: rgba(224, 228, 255, 0.15); }
+.topbar .primary { background: var(--amber); color: var(--ink); }
+.topbar .primary:hover:not(:disabled) { background: #ffcb63; }
+.topbar :focus-visible { outline-color: var(--amber); }
 .library .quiet { padding: 0 8px; font-size: 12px; }
 .actions { display: flex; gap: 8px; align-items: center; }
 .actions button { white-space: nowrap; }
 .working { color: var(--wire); margin-right: 6px; }
-.topbar .working { color: var(--accent); }
+.topbar .working { color: #fff; }
 
 .notice {
   margin: 12px 24px 0;
@@ -149,7 +153,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 .matrix thead .skill-col { z-index: 3; }
 .sort-header { background: transparent; border: 0; border-radius: 4px; color: inherit; font: inherit; text-align: inherit; padding: 4px 0; width: 100%; cursor: pointer; }
 .sort-header:hover { background: var(--band); }
-.sort-header:focus-visible { outline: 2px solid var(--accent, #247b80); outline-offset: 3px; }
+.sort-header:focus-visible { outline: 2px solid var(--wire); outline-offset: 3px; }
 .sort-arrow { display: inline-block; font-size: 0.85em; }
 .skill-name { font: 500 14px var(--mono); }
 .skill-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
@@ -201,7 +205,7 @@ button:disabled { cursor: default; opacity: 0.55; }
 .switch[aria-checked='true'] { background: var(--wire); border-color: var(--wire); }
 .switch[aria-checked='true'] .switch-knob { background: #fff; transform: translateX(18px); }
 
-/* A connected socket is a turquoise ring around an indigo core. */
+/* A connected socket is a turquoise ring around an indigo core in a violet rim. */
 .socket {
   width: 26px;
   height: 26px;
@@ -215,7 +219,7 @@ button:disabled { cursor: default; opacity: 0.55; }
   transition: background 120ms ease, border-color 120ms ease;
 }
 button.socket:hover:not(:disabled) { border-color: var(--wire); }
-.socket[data-state='applied'] { background: var(--ink); border-color: var(--wire); box-shadow: inset 0 0 0 5px var(--accent); }
+.socket[data-state='applied'] { background: var(--ink); border-color: var(--wire); box-shadow: inset 0 0 0 5px var(--socket); }
 .socket[data-state='pending'] { border-style: dashed; border-color: var(--wire); background: var(--wire-soft); }
 .socket[data-state='conflict'], .socket[data-state='missing-skill'] { border-color: var(--warn); background: var(--warn-soft); }
 .socket[data-state='unavailable'] { border-color: var(--off); background: repeating-linear-gradient(45deg, #fff 0 3px, var(--line) 3px 5px); }
@@ -231,7 +235,7 @@ button.socket:hover:not(:disabled) { border-color: var(--wire); }
 .issues code { display: block; font: 12px var(--mono); color: var(--muted); word-break: break-all; }
 .legend li { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; color: var(--muted); }
 .legend .socket { flex: none; width: 20px; height: 20px; }
-.legend .socket[data-state='applied'] { box-shadow: inset 0 0 0 4px var(--accent); }
+.legend .socket[data-state='applied'] { box-shadow: inset 0 0 0 4px var(--socket); }
 .legend p { color: var(--muted); margin: 12px 0 0; }
 
 .backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(30, 27, 75, 0.4); display: grid; place-items: center; padding: 16px; }
@@ -329,6 +333,7 @@ button.socket:hover:not(:disabled) { border-color: var(--wire); }
 .settings-update p { margin: 0 0 6px; }
 .settings-update .sub { margin: 0 0 4px; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--wire); margin-left: 6px; vertical-align: middle; }
+.topbar .dot { background: var(--amber); }
 
 /* Connected libraries: priority order, sync state of each, order and disconnection. */
 .libraries ol { list-style: none; margin: 8px 0 12px; padding: 0; display: grid; gap: 10px; }
@@ -337,7 +342,7 @@ button.socket:hover:not(:disabled) { border-color: var(--wire); }
 .libraries .library-head .sub { color: var(--muted); font-size: 12px; }
 .libraries code { display: block; font: 12px var(--mono); color: var(--muted); word-break: break-all; }
 .libraries .sync-line { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
-.libraries .sync-line.ok { color: var(--wire); }
+.libraries .sync-line.ok { color: var(--ok); }
 .libraries .sync-line.error { color: var(--danger); }
 .libraries .sync-error { margin: 4px 0 0; white-space: pre-wrap; font: 12px/1.4 var(--mono); color: var(--danger); }
 .libraries .library-actions { display: flex; gap: 6px; flex-wrap: wrap; }
