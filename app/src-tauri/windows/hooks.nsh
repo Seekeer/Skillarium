@@ -29,6 +29,20 @@ FunctionEnd
 Var OldAppFolder
 Var HadDesktopShortcut
 
+; Windows shows the icon of the old version until it is told about the new one. Its search does not
+; listen: it has pictures of its own, in a folder for every scale of the screen, and draws the
+; missing ones again. They are named after the identifier of the app, with _ for every dot.
+!macro RefreshIcon
+  StrCpy $0 "$LOCALAPPDATA\Packages\Microsoft.Windows.Search_cw5n1h2txyewy\LocalState\AppIconCache"
+  FindFirst $1 $2 "$0\*"
+  ${DoWhile} $2 != ""
+    Delete "$0\$2\io_github_seekeer_skillarium"
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
+  ${RefreshShellIcons}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PlaceApp
   ReadRegStr $OldAppFolder HKCU "${OLD_APP}" "InstallLocation"
@@ -62,6 +76,7 @@ Var HadDesktopShortcut
       Delete "$DESKTOP\Skillarium.lnk"
     ${EndIf}
   ${EndIf}
+  !insertmacro RefreshIcon
   ; The old app updates itself with this installer and asks to be started again.
   ClearErrors
   ${GetOptions} $CMDLINE "--force-run" $0
