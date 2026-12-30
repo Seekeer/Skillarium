@@ -67,11 +67,16 @@ export async function start(program, env, options = {}) {
   }
 }
 
+/** Windows: closes, minimizes or looks at the window of the app, see window.ps1. */
+export function onScreen(pid, action = 'look') {
+  const script = path.join(appDir, 'tests', 'window.ps1');
+  return execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Id', String(pid), '-Do', action], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
+}
+
 /** Windows: closes the window of the app; with /F it ends the process instead. */
 export function quit(pid, ...force) {
   if (!force.length) {
-    const script = path.join(appDir, 'tests', 'close-window.ps1');
-    execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Id', String(pid)], { stdio: ['ignore', 'ignore', 'inherit'] });
+    onScreen(pid, 'close');
     return;
   }
   try { execFileSync('taskkill', ['/pid', String(pid), ...force], { stdio: 'ignore' }); } catch { /* it is gone */ }
