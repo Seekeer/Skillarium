@@ -97,6 +97,13 @@ test.describe('Windows', () => {
   const downloaded = (page) => expect.poll(() => page.evaluate(() => window.skills.updateState())).toMatchObject({ state: 'ready', version: '99.0.0', install: true });
 
   test('the old app becomes this one, which updates itself and can be removed', async () => {
+    // The search of Windows keeps the pictures of apps, also after their icons have changed.
+    const pictures = path.join(local, 'Packages', 'Microsoft.Windows.Search_cw5n1h2txyewy', 'LocalState', 'AppIconCache');
+    const [own, foreign] = ['io_github_seekeer_skillarium', 'io_github_seekeer_other'].map((name) => ['100', '150'].map((scale) => path.join(pictures, scale, name)));
+    for (const file of [...own, ...foreign]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'old');
+    }
     execFileSync(await download(`Skillarium-Setup-${OLD}.exe`), ['/S']);
     await until(() => fs.accessSync(path.join(oldFolder, 'resources', 'app-update.yml')));
     redirect(path.join(oldFolder, 'resources'));
@@ -109,6 +116,8 @@ test.describe('Windows', () => {
     await until(() => { if (fs.existsSync(oldFolder)) throw new Error('The old app is still there.'); });
     expect(installed()).toBe(`Skillarium ${version}`);
     expect(shortcuts()).toEqual([program, program]);
+    expect([own, foreign].map((files) => files.filter((file) => fs.existsSync(file)).length)).toEqual([0, 2]);
+    foreign.forEach((file) => fs.rmSync(file));
     expect(powershell("Test-Path 'HKCU:\\Software\\75c46918-6f2a-57ad-bfb0-fba28b17f238'")).toBe('False');
     await stopped();
 
