@@ -4,7 +4,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { OTHER, SHARED, git, linksTo, makeFixture, repo } from './fixture.mjs';
-import { appDir, open, quit, remove } from './window.mjs';
+import { appDir, onScreen, open, quit, remove } from './window.mjs';
 
 const program = path.join(appDir, 'src-tauri', 'target', 'release', 'Skillarium.exe');
 const { version } = JSON.parse(fs.readFileSync(path.join(appDir, 'package.json'), 'utf8'));
@@ -405,6 +405,34 @@ test('a command that runs when the window is closed comes to its end', async () 
   fs.closeSync(lock);
   await gone;
   expect(fs.existsSync(link)).toBe(false);
+});
+
+test('a minimized window goes to an icon next to the clock and comes back from it', async () => {
+  session = await launch(fixture);
+  const { page, pid, gone } = session;
+  const seen = (state) => expect.poll(() => onScreen(pid)).toMatch(state);
+  const inTray = /^hidden (perhaps )?icon$/;
+  await seen(/^shown( perhaps icon)?$/);
+  onScreen(pid, 'minimize');
+  await seen(inTray);
+  onScreen(pid, 'open');
+  await seen(/^shown( perhaps icon)?$/);
+  // The page is drawn and answers again.
+  await page.getByRole('button', { name: 'Скилл', exact: true }).click();
+  await expect(page.locator('thead .skill-col')).toHaveAttribute('aria-sort', 'descending');
+
+  // A maximized window comes back maximized, and the same icon serves again.
+  onScreen(pid, 'maximize');
+  await seen(/^maximized( perhaps icon)?$/);
+  onScreen(pid, 'minimize');
+  await seen(inTray);
+  onScreen(pid, 'open');
+  await seen(/^maximized( perhaps icon)?$/);
+
+  onScreen(pid, 'minimize');
+  await seen(inTray);
+  quit(pid);
+  await gone;
 });
 
 test('a library of a newer format is shown as read-only with an update check', async () => {

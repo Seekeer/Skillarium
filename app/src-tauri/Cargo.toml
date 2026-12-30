@@ -13,6 +13,14 @@ skillarium = { path = "../../client" }
 tauri = { version = "2.13", default-features = false, features = ["compression", "wry", "x11", "dynamic-acl"] }
 tauri-plugin-dialog = "2.9"
 
+# On Linux it would need a library of the system. Written in place, the feature would count there as
+# well when Tauri packs an AppImage: https://github.com/tauri-apps/tauri/issues/16250
+[target.'cfg(windows)'.dependencies]
+tauri = { workspace = true, features = ["tray-icon"] }
+
+[workspace.dependencies]
+tauri = { version = "2.13", default-features = false }
+
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
 

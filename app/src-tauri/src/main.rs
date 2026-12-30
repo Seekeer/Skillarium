@@ -5,6 +5,8 @@ mod invocation;
 mod libraries;
 mod operations;
 mod requests;
+#[cfg(windows)]
+mod tray;
 mod updates;
 
 use skillarium::app::{Result, Terminal, deploy_bundled_engine, engine_home, join, resolve, version_of};
@@ -66,7 +68,10 @@ fn main() {
         // SAFETY: no other thread exists yet.
         unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
     }
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder.on_window_event(tray::follow);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             requests::about, requests::check_update, requests::connect, requests::default_folder, requests::install_update, requests::library,
